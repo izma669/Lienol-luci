@@ -9,6 +9,10 @@ include $(TOPDIR)/rules.mk
 LUCI_TITLE:=LuCI Support for miniDLNA
 LUCI_DEPENDS:=+minidlna
 
-include ../../luci.mk
+define Package/luci-app-minidlna/postinst
+#!/bin/sh
+[ -f /usr/libexec/ssdp-relay.lua ] && chmod 755 /usr/libexec/ssdp-relay.lua
+exit 0
+endef
 
-# call BuildPackage - OpenWrt buildroot signature
+include ../../luci.mk
