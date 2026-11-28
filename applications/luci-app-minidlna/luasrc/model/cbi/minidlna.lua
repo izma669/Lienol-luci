@@ -211,21 +211,63 @@ end
 
 
 
--- ===== 远程 DLNA 广播 =====
 o = s:taboption("relay", Flag, "relay_enabled", translate("启用远程广播:"),
-	translate("把公网 DLNA 服务器的地址以本地设备形式广播到内网"))
+	translate("把公网 DLNA 服务器以本地设备形式广播给内网设备。"))
 o.default = "0"
 o.rmempty = false
 
-o = s:taboption("relay", Value, "relay_url", translate("远程描述地址:"),
-	translate("远端服务器的 rootDesc.xml 地址，例如 http://host:8200/rootDesc.xml"))
-o.placeholder = "http://host:8200/rootDesc.xml"
-o.rmempty = true
+-- 显示 miniDLNA 自身端口，避免用户重复使用
+local cur = luci.model.uci.cursor()
+local own_port = cur:get("minidlna", "config", "port") or "8200"
+o = s:taboption("relay", Value, "_own_port", translate("本机 miniDLNA 服务器端口:"),
+	translate("本机 miniDLNA 的 HTTP 端口，下面的「本地端口」不能与它重复。"))
+o.readonly = true
+o.rmempty = false
+function o.cfgvalue(self, section)
+	return tostring(own_port)
+end
+function o.write(self, section, value)
+	-- 仅展示，不保存
+end
 
-o = s:taboption("relay", Value, "relay_port", translate("本地映射端口:"),
-	translate("内网设备访问用的本地端口，会转发到远端 8200；留空则不映射"))
-o.datatype = "port"
+o = s:taboption("relay", DummyValue, "_relay_style")
+o.rawhtml = true
+o.value = [[<style>
+input[name$=".url"] { width: 560px !important; max-width: 100%; box-sizing: border-box; }
+input[name$=".port"] { width: 80px !important; box-sizing: border-box; }
+</style>]]
+
+-- 一行一台：启用 | DNAT | 本地端口 | 远程描述地址
+s2 = m:section(TypedSection, "relay", translate("远程 DLNA 服务器"),
+	translate("每行一台。本地端口必须等于远端监听端口，且不能与 miniDLNA 自身端口重复。"))
+s2.anonymous = true
+s2.addremove = true
+s2.template = "cbi/tblsection"
+
+o = s2:option(Flag, "enabled", translate("启用"))
+o.default = "1"
+o.rmempty = false
+o.description = translate("取消后这台不参与广播")
+
+o = s2:option(Flag, "dnat", translate("DNAT"))
+o.default = "1"
+o.rmempty = false
+o.description = translate("勾选：由路由器转发（局域网地址）；取消：直接广播远端公网地址")
+
+o = s2:option(Value, "port", translate("本地端口"))
 o.placeholder = "8200"
+o.datatype = "port"
 o.rmempty = true
+o.description = translate("留空表示沿用地址里的端口")
+
+o = s2:option(Value, "url", translate("远程描述地址"))
+o.placeholder = "http://host:8200/rootDesc.xml"
+o.rmempty = false
+o.description = translate("远端的 rootDesc.xml 地址")
+
+-- 保存后自动重启服务，让广播/端口映射立即生效
+function m.on_after_commit(self)
+	luci.sys.call("(/etc/init.d/minidlna restart >/dev/null 2>&1 &)")
+end
 
 return m
