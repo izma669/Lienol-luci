@@ -51,41 +51,84 @@ local function mget(opt, default)
     return v
 end
 
+local function uget(sec, opt, default)
+    local f = io.popen("uci -q get minidlna." .. sec .. "." .. opt .. " 2>/dev/null")
+    if not f then return default end
+    local v = f:read("*a") or ""
+    f:close()
+    v = v:gsub("%s+$", "")
+    if v == "" then return default end
+    return v
+end
+
+-- 读取所有 config relay 段
+local function uci_list(opt)
+    local out = {}
+    local f = io.popen("uci -q get minidlna.config." .. opt .. " 2>/dev/null")
+    if not f then return out end
+    local raw = f:read("*a") or ""
+    f:close()
+    for w in raw:gmatch("%S+") do out[#out + 1] = w end
+    return out
+end
+
+local function uget(sec, opt, default)
+    local f = io.popen("uci -q get minidlna." .. sec .. "." .. opt .. " 2>/dev/null")
+    if not f then return default end
+    local v = f:read("*a") or ""
+    f:close()
+    v = v:gsub("%s+$", "")
+    if v == "" then return default end
+    return v
+end
+
 local function load_servers()
     local list = {}
 
-    if mget("relay_enabled", "0") == "1" then
-        local url = mget("relay_url", "")
-        if url ~= "" then
-            list[#list + 1] = {
-                name = "remote",
-                location = url,
-                interval = 600,
-                local_port = tonumber(mget("relay_port", "0")) or 0,
-            }
-        end
-    end
-
-    -- 兼容旧的独立配置
-    if #list == 0 then
-        local raw = sh("uci -q show ssdp-relay 2>/dev/null")
-        for line in raw:gmatch("[^\n]+") do
-            local sec, typ = line:match("^ssdp%-relay%.([%w_]+)=(%w+)$")
-            if sec and typ == "server" then
-                local loc = uci_get(sec, "location")
-                if loc ~= "" then
-                    list[#list + 1] = {
-                        name = uci_get(sec, "name"),
-                        location = loc,
-                        interval = tonumber(uci_get(sec, "interval")) or 600,
-                        local_port = tonumber(uci_get(sec, "local_port")) or 0,
-                    }
-                end
+    -- 1) config relay 段（一行一台）
+    local raw = sh("uci -q show minidlna 2>/dev/null")
+    for line in raw:gmatch("[^\n]+") do
+        local sec, typ = line:match("^minidlna%.([^=]+)=(%w+)$")
+        if sec and typ == "relay" then
+            local url = uget(sec, "url", "")
+            if uget(sec, "enabled", "1") ~= "0" and url ~= "" then
+                list[#list + 1] = {
+                    section = sec,
+                    location = url,
+                    local_port = tonumber(uget(sec, "port", "0")) or 0,
+                    dnat = uget(sec, "dnat", "1"),
+                    interval = 600,
+                }
             end
         end
     end
+    if #list > 0 then return list end
 
-    table.sort(list, function(a, b) return a.location < b.location end)
+    -- 2) 端口列表 + 地址列表
+    local function ulist(opt)
+        local out = {}
+        local f = io.popen("uci -q get minidlna.config." .. opt .. " 2>/dev/null")
+        if not f then return out end
+        local v = f:read("*a") or ""
+        f:close()
+        for w in v:gmatch("%S+") do out[#out + 1] = w end
+        return out
+    end
+    local ports, urls = ulist("relay_ports"), ulist("relay_urls")
+    if #urls > 0 then
+        for i, url in ipairs(urls) do
+            list[#list + 1] = { location = url, local_port = tonumber(ports[i] or "") or 0, interval = 600 }
+        end
+        return list
+    end
+
+    -- 3) 兼容 url|port 单行
+    for _, w in ipairs(ulist("relay_servers")) do
+        local url, lp = w:match("^(.-)%|(%d+)$")
+        if url and url ~= "" then
+            list[#list + 1] = { location = url, local_port = tonumber(lp) or 0, interval = 600 }
+        end
+    end
     return list
 end
 
@@ -117,13 +160,29 @@ local function probe(srv)
     return true
 end
 
--- 把 内网IP:local_port 映射到 远端:8200（用独立链，避免重复规则）
-local function install_dnat(srv, lan_ip)
-    if not srv.local_port or srv.local_port == 0 or not srv.remote_ip then return end
-    local lp = tostring(srv.local_port)
-    local dst = srv.remote_ip .. ":8200"
-    local chain = "SSDPRELAY"
+-- 每台服务器：本地IP:本地端口 -> 远端IP:远端端口；本地IP不是路由器地址时自动加别名
+-- 通过 Browse 探测远端在媒体地址里使用的 base（它自己的内网 IP:端口）
+local function probe_base(srv)
+    local soap = '<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:Browse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1"><ObjectID>0</ObjectID><BrowseFlag>BrowseMetadata</BrowseFlag><Filter>*</Filter><StartingIndex>0</StartingIndex><RequestedCount>1</RequestedCount><SortCriteria></SortCriteria></u:Browse></s:Body></s:Envelope>'
+    local ctl = srv.location:gsub("/rootDesc%.xml$", "/ctl/ContentDir")
+    local f = io.open("/tmp/ssdp-relay-soap.xml", "w")
+    if not f then return nil end
+    f:write(soap); f:close()
 
+    local out = sh("curl -s --max-time 8 -X POST " .. shq(ctl) ..
+        " -H 'Content-Type: text/xml; charset=\"utf-8\"'" ..
+        " -H 'SOAPAction: \"urn:schemas-upnp-org:service:ContentDirectory:1#Browse\"'" ..
+        " --data-binary @/tmp/ssdp-relay-soap.xml 2>/dev/null")
+    os.remove("/tmp/ssdp-relay-soap.xml")
+    if out == "" then return nil end
+
+    local ip, port = out:match("http://([%d%.]+):(%d+)/")
+    if ip then return ip, tonumber(port) end
+    return nil
+end
+
+local function install_dnat(servers, lan_ip)
+    local chain = "SSDPRELAY"
     sh("iptables -t nat -N " .. chain .. " 2>/dev/null")
     sh("iptables -t nat -F " .. chain .. " 2>/dev/null")
 
@@ -134,19 +193,70 @@ local function install_dnat(srv, lan_ip)
         end
     end
 
-    sh("iptables -t nat -A " .. chain .. " -d " .. lan_ip .. " -p tcp --dport " .. lp ..
-       " -j DNAT --to-destination " .. dst .. " 2>/dev/null")
-    sh("iptables -t nat -C POSTROUTING -p tcp -d " .. srv.remote_ip ..
-       " --dport 8200 -j MASQUERADE 2>/dev/null || " ..
-       "iptables -t nat -A POSTROUTING -p tcp -d " .. srv.remote_ip ..
-       " --dport 8200 -j MASQUERADE 2>/dev/null")
+    -- br-lan 的掩码位数（用于添加别名地址）
+    local prefix = (sh("ip -4 addr show dev br-lan 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f2 | head -1"):gsub("%s+$", ""))
+    if prefix == "" then prefix = "24" end
 
-    srv.announce = "http://" .. lan_ip .. ":" .. lp .. "/rootDesc.xml"
     local lg = io.open("/tmp/ssdp-relay.log", "a")
-    if lg then
-        lg:write(string.format("%s 端口映射 %s:%s -> %s\n", os.date("%F %T"), lan_ip, lp, dst))
-        lg:close()
+    for _, srv in ipairs(servers) do
+        local host, rport = srv.location:match("^https?://([^/:]+):(%d+)")
+        if not host then
+            host = srv.location:match("^https?://([^/]+)")
+            rport = "80"
+        end
+        local rip = ""
+        if host then
+            rip = (sh("curl -s -o /dev/null -w '%{remote_ip}' --max-time 5 " .. shq(srv.location) .. " 2>/dev/null") or ""):gsub("%s+$", "")
+        end
+
+        if srv.dnat == "0" then
+            -- 关闭 DNAT：直接广播远端公网地址，用于测试远程直连
+            srv.announce = srv.location
+            srv.remote_ip = rip
+            if lg then
+                lg:write(string.format("%s 直连模式 %s（不加端口映射）\n", os.date("%F %T"), srv.location))
+            end
+        elseif rip ~= "" and host then
+            rport = tostring(rport or 80)
+
+            -- 远端在媒体地址里用的 base（它自己的内网 IP:端口），优先按它映射
+            local base_ip, base_port = probe_base(srv)
+            if base_ip then
+                srv.advertised_ip = base_ip
+                srv.advertised_port = base_port or tonumber(rport)
+            end
+
+            local lip = (srv.local_ip ~= "" and srv.local_ip) or srv.advertised_ip or lan_ip
+            local lport = (srv.local_port and srv.local_port > 0) and srv.local_port
+                          or srv.advertised_port or tonumber(rport)
+
+            -- 本地 IP 不是路由器主地址时，加到 br-lan 上
+            if lip ~= lan_ip then
+                local has_ip = sh("ip -4 addr show dev br-lan 2>/dev/null | grep -c 'inet " .. lip .. "/'")
+                if (has_ip:gsub("%s", "") == "0") then
+                    sh("ip addr add " .. lip .. "/" .. prefix .. " dev br-lan 2>/dev/null")
+                end
+            end
+
+            sh("iptables -t nat -A " .. chain .. " -d " .. lip .. " -p tcp --dport " .. tostring(lport) ..
+               " -j DNAT --to-destination " .. rip .. ":" .. rport .. " 2>/dev/null")
+            sh("iptables -t nat -C POSTROUTING -p tcp -d " .. rip .. " --dport " .. rport ..
+               " -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -p tcp -d " .. rip ..
+               " --dport " .. rport .. " -j MASQUERADE 2>/dev/null")
+
+            srv.remote_ip = rip
+            srv.announce = "http://" .. lip .. ":" .. tostring(lport) .. "/rootDesc.xml"
+            if lg then
+                lg:write(string.format("%s 映射 %s:%s -> %s:%s\n", os.date("%F %T"), lip, tostring(lport), rip, rport))
+            end
+        else
+            srv.announce = nil
+            if lg then
+                lg:write(string.format("%s 跳过（远端不可达） %s\n", os.date("%F %T"), srv.location))
+            end
+        end
     end
+    if lg then lg:close() end
 end
 
 local function send_notify(sock, srv, nts)
@@ -239,9 +349,7 @@ local function main()
     local lan_ip = (sh("ip -4 addr show dev br-lan 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1"):gsub("%s+$", ""))
     if lan_ip == "" then lan_ip = (sh("ip -4 addr show 2>/dev/null | awk '/inet /&&!/127.0.0.1/{print $2}' | cut -d/ -f1 | head -1"):gsub("%s+$", "")) end
 
-    for _, srv in ipairs(servers) do
-        install_dnat(srv, lan_ip)
-    end
+    install_dnat(servers, lan_ip)
 
     local sock = nixio.socket("inet", "dgram")
     sock:setsockopt("socket", "reuseaddr", 1)
