@@ -10,8 +10,3 @@ PKG_RELEASE:=1
 
 include ../../luci.mk
 
-define Package/luci-app-minidlna/postinst
-#!/bin/sh
-[ -f /usr/libexec/ssdp-relay.lua ] && chmod 755 /usr/libexec/ssdp-relay.lua
-exit 0
-endef
