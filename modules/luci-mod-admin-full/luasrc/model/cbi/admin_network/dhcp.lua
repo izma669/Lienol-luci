@@ -121,6 +121,30 @@ s:taboption("files", Value, "leasefile",
 s:taboption("tftp", Flag, "enable_tftp",
 	translate("Enable TFTP server")).optional = true
 
+o = s:taboption("tftp", Flag, "tftp_no_fail",
+	translate("TFTP 目录不存在时仍启动"),
+	translate("向 /etc/dnsmasq.conf 写入 tftp-no-fail，避免 TFTP 根目录缺失导致 dnsmasq 启动失败（需 dnsmasq 2.86+）"))
+o.optional = true
+o.default = "0"
+o:depends("enable_tftp", "1")
+function o.write(self, section, value)
+	local path = "/etc/dnsmasq.conf"
+	local keep = {}
+	local f = io.open(path, "r")
+	if f then
+		for line in f:lines() do
+			if not line:match("^%s*tftp%-no%-fail%s*$") then keep[#keep+1] = line end
+		end
+		f:close()
+	end
+	if value == "1" then keep[#keep+1] = "tftp-no-fail" end
+	local out = io.open(path, "w")
+	if out then out:write(table.concat(keep, "\n") .. "\n"); out:close() end
+	luci.sys.call("/etc/init.d/dnsmasq restart >/dev/null 2>&1")
+	return Flag.write(self, section, value)
+end
+
+
 tr = s:taboption("tftp", Value, "tftp_root",
 	translate("TFTP server root"),
 	translate("Root directory for files served via TFTP"))
