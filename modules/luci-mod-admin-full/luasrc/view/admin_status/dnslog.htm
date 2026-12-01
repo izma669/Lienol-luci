@@ -8,8 +8,7 @@
 
 <fieldset class="cbi-section">
 	<div style="margin-bottom:10px;">
-		<label style="margin-right:14px;"><input type="checkbox" id="dnslog_en" /> 启用查询日志</label>
-		<label style="margin-right:8px;">时长</label>
+		<label style="margin-right:6px;">时长</label>
 		<select id="dnslog_min" class="cbi-input-select">
 			<option value="1">1 分钟</option>
 			<option value="5" selected>5 分钟</option>
@@ -17,7 +16,9 @@
 			<option value="30">30 分钟</option>
 			<option value="60">60 分钟</option>
 		</select>
-		<button class="cbi-button cbi-button-apply" id="dnslog_refresh" style="margin-left:10px;">刷新</button>
+		<button class="cbi-button cbi-button-apply" id="dnslog_start" style="margin-left:10px;">开始查询</button>
+		<button class="cbi-button" id="dnslog_stop" style="margin-left:6px;">停止</button>
+		<button class="cbi-button" id="dnslog_refresh" style="margin-left:6px;">刷新</button>
 		<span id="dnslog_state" style="margin-left:12px;color:#888;font-size:13px;"></span>
 	</div>
 	<div style="margin-bottom:8px;">
@@ -40,7 +41,7 @@
 	</div>
 	<div style="color:#888;font-size:12px;margin-top:8px;">
 		日志写到 /tmp/dnsqueries.log（内存，不写闪存），超过 1MB 自动只保留最近 256KB；最多显示最近 1000 条。
-		开启后 dnsmasq 会重启一次以应用 log-queries；到达设定时长会自动关闭并清理日志配置，避免一直占用资源。DoH/DoT 查询看不到。
+		点「开始查询」后 dnsmasq 会重启一次以应用 log-queries；到达设定时长会自动关闭并清理日志配置，避免一直占用资源。DoH/DoT 查询看不到。
 	</div>
 </fieldset>
 
@@ -77,9 +78,11 @@
 		tb.innerHTML = html || '<tr><td colspan="4" style="color:#888;">（无匹配记录）</td></tr>';
 	}
 	function paint(r){
-		var cb = document.getElementById('dnslog_en');
 		var st = document.getElementById('dnslog_state');
-		if (cb) cb.checked = !!r.enabled;
+		var sb = document.getElementById('dnslog_start');
+		var tb2 = document.getElementById('dnslog_stop');
+		if (sb) sb.disabled = false;
+		if (tb2) tb2.disabled = !r.enabled;
 		if (st) {
 			if (r.enabled) {
 				st.innerHTML = '<span style="color:#2e7d32;">● 正在抓取</span> | ' +
@@ -101,8 +104,7 @@
 		};
 		x.send();
 	}
-	function toggle(on){
-		var mins = (document.getElementById('dnslog_min') || {}).value || '5';
+	function post(mins, on){
 		var x = new XMLHttpRequest();
 		x.open('POST', base, true);
 		x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
@@ -110,8 +112,16 @@
 		x.onreadystatechange = function(){ if (x.readyState === 4) load(); };
 		x.send('enabled=' + (on ? '1' : '0') + '&minutes=' + encodeURIComponent(mins));
 	}
-	var cb = document.getElementById('dnslog_en');
-	if (cb) cb.onchange = function(){ toggle(this.checked); };
+	var sb = document.getElementById('dnslog_start');
+	if (sb) sb.onclick = function(){
+		var mins = (document.getElementById('dnslog_min') || {}).value || '5';
+		post(mins, true);
+	};
+	var tb2 = document.getElementById('dnslog_stop');
+	if (tb2) tb2.onclick = function(){
+		var mins = (document.getElementById('dnslog_min') || {}).value || '5';
+		post(mins, false);
+	};
 	var rb = document.getElementById('dnslog_refresh');
 	if (rb) rb.onclick = load;
 	var fi = document.getElementById('dnslog_filter');
