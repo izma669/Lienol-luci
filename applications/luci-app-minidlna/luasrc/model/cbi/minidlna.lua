@@ -36,6 +36,16 @@ o = s:taboption("general", Value, "port", translate("Port:"),
 o.datatype = "port"
 o.default = 8200
 
+o = s:taboption("general", Flag, "ipv6_wan", "允许 IPv6 外网访问",
+	"开启后放行 ip6tables 的本机 TCP 端口，外网 IPv6 客户端可直接访问 DLNA（HTTP/SOAP/媒体流）。DLNA 自动发现（SSDP）仍走 IPv4。")
+o.default = 0
+o.rmempty = false
+
+function o.write(self, section, value)
+	Flag.write(self, section, value)
+	luci.sys.call("/etc/init.d/minidlna restart >/dev/null 2>&1")
+end
+
 
 o = s:taboption("general", Value, "interface", translate("Interfaces:"),
 	translate("Network interfaces to serve."))
