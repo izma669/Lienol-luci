@@ -1,0 +1,201 @@
+<%#
+ Licensed to the public under the Apache License 2.0.
+-%>
+
+<%+header%>
+
+<h2 name="content">IP 实时速率</h2>
+
+<fieldset class="cbi-section">
+	<table class="cbi-section-table" style="width:100%;">
+		<thead>
+			<tr>
+				<th style="text-align:left;cursor:pointer;" onclick="ipSortBy('ip')">IP 地址 <span id="ip_sort_ip"></span></th>
+				<th style="text-align:right;cursor:pointer;" onclick="ipSortBy('conns')">连接数(TCP/UDP) <span id="ip_sort_conns"></span></th>
+				<th style="text-align:right;cursor:pointer;" onclick="ipSortBy('down')">下行 <span id="ip_sort_down"></span></th>
+				<th style="text-align:right;cursor:pointer;" onclick="ipSortBy('up')">上行 <span id="ip_sort_up"></span></th>
+				<th style="text-align:right;cursor:pointer;" onclick="ipSortBy('pps')">包速率 <span id="ip_sort_pps"></span></th>
+			</tr>
+		</thead>
+		<tbody id="ipspeed_body">
+			<tr><td colspan="5" style="color:#888;">正在采样…</td></tr>
+		</tbody>
+	</table>
+	<div id="ipspeed_info" style="color:#888;font-size:12px;margin-top:8px;">
+		每 2 秒刷新，数据来自 conntrack。点击表头切换排序；点「连接数」可查看该 IP 的远端连接详情。灰色表示当前没有流量（保留最近 7 天出现过的地址）。
+	</div>
+</fieldset>
+
+<div id="ipd_modal" style="display:none;position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.55);z-index:99999;align-items:center;justify-content:center;">
+	<div style="background:#fff;border-radius:6px;width:92%;max-width:900px;max-height:82vh;overflow:auto;padding:14px;">
+		<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+			<b id="ipd_title">连接详情</b>
+			<button type="button" class="cbi-button" onclick="ipdClose()">关闭</button>
+		</div>
+		<table class="cbi-section-table" style="width:100%;">
+			<thead>
+				<tr>
+					<th style="text-align:left;">远端地址</th>
+					<th style="text-align:left;">协议</th>
+					<th style="text-align:left;">状态</th>
+					<th style="text-align:right;">上行</th>
+					<th style="text-align:right;">下行</th>
+				</tr>
+			</thead>
+			<tbody id="ipd_body">
+				<tr><td colspan="5" style="color:#888;">加载中…</td></tr>
+			</tbody>
+		</table>
+	</div>
+</div>
+
+<script type="text/javascript">
+(function(){
+	var hosts = [];
+	var sortKey = 'down';
+	var sortDir = -1;
+
+	function fmt(bps){
+		if (bps >= 1048576) return (bps/1048576).toFixed(2) + ' MB/s';
+		if (bps >= 1024) return (bps/1024).toFixed(1) + ' KB/s';
+		return Math.round(bps) + ' B/s';
+	}
+	function stateName(s){
+		var map = {
+			'ESTABLISHED': '已建立',
+			'TIME_WAIT': '等待关闭',
+			'SYN_SENT': '发起连接',
+			'SYN_RECV': '收到请求',
+			'FIN_WAIT': '结束等待',
+			'CLOSE_WAIT': '等待关闭',
+			'LAST_ACK': '最后确认',
+			'CLOSED': '已关闭',
+			'UNREPLIED': '未响应',
+			'NEW': '新建',
+			'RELATED': '关联'
+		};
+		if (!s) return '-';
+		var cn = map[s];
+		return cn ? (cn + ' (' + s + ')') : s;
+	}
+	function fmtBytes(b){
+		if (b >= 1073741824) return (b/1073741824).toFixed(2) + ' GB';
+		if (b >= 1048576) return (b/1048576).toFixed(1) + ' MB';
+		if (b >= 1024) return (b/1024).toFixed(1) + ' KB';
+		return Math.round(b) + ' B';
+	}
+	function ip2num(ip){
+		var p = ip.split('.');
+		if (p.length !== 4) return 0;
+		return (parseInt(p[0],10)<<24) + (parseInt(p[1],10)<<16) + (parseInt(p[2],10)<<8) + parseInt(p[3],10);
+	}
+	function sortData(){
+		hosts.sort(function(a,b){
+			var r;
+			if (sortKey === 'ip') r = ip2num(a.ip) - ip2num(b.ip);
+			else r = (a[sortKey]||0) - (b[sortKey]||0);
+			return r * sortDir;
+		});
+	}
+	function markSort(){
+		['ip','conns','down','up','pps'].forEach(function(k){
+			var el = document.getElementById('ip_sort_' + k);
+			if (el) el.textContent = (k === sortKey) ? (sortDir > 0 ? '▲' : '▼') : '';
+		});
+	}
+	window.ipSortBy = function(k){
+		if (k === sortKey) sortDir = -sortDir;
+		else { sortKey = k; sortDir = (k === 'ip') ? 1 : -1; }
+		sortData();
+		markSort();
+		render();
+	};
+	function render(){
+		var tb = document.getElementById('ipspeed_body');
+		if (!tb) return;
+		if (!hosts.length) {
+			tb.innerHTML = '<tr><td colspan="5" style="color:#888;">暂无数据</td></tr>';
+			return;
+		}
+		var html = '';
+		for (var i = 0; i < hosts.length; i++) {
+			var h = hosts[i];
+			var name = (h.name && h.name !== '') ? ' (' + h.name + ')' : '';
+			var style = h.idle ? ' style="color:#999;"' : '';
+			var down = h.idle ? '—' : fmt(h.down);
+			var up = h.idle ? '—' : fmt(h.up);
+			var cn = (typeof h.conns === 'number') ? h.conns : 0;
+			var ct = (typeof h.tcp === 'number') ? h.tcp : 0;
+			var cu = (typeof h.udp === 'number') ? h.udp : 0;
+			var pps = h.idle ? '—' : ((h.pps || 0) + ' pps');
+			var link = '<a href="#" onclick="ipdShow(\'' + h.ip + '\');return false;" style="text-decoration:none;">' +
+				cn + ' (' + ct + '/' + cu + ')</a>';
+			html += '<tr' + style + '><td>' + h.ip + name + '</td>' +
+				'<td style="text-align:right;">' + link + '</td>' +
+				'<td style="text-align:right;">' + down + '</td>' +
+				'<td style="text-align:right;">' + up + '</td>' +
+				'<td style="text-align:right;">' + pps + '</td></tr>';
+		}
+		tb.innerHTML = html;
+	}
+	function refresh(){
+		var x = new XMLHttpRequest();
+		x.open('GET', '<%=url("admin/status/realtime/ipspeed_status")%>?_=' + Date.now(), true);
+		x.onreadystatechange = function(){
+			if (x.readyState !== 4 || x.status !== 200) return;
+			var r;
+			try { r = JSON.parse(x.responseText); } catch(e) { return; }
+			hosts = r.hosts || [];
+			sortData();
+			markSort();
+			render();
+			var info = document.getElementById('ipspeed_info');
+			if (info) info.innerHTML = '合计：下行 ' + fmt(r.total_down || 0) + '，上行 ' + fmt(r.total_up || 0) +
+				'，包速率 ' + (r.total_pps || 0) + ' pps，LAN 连接数 ' + (r.total_conns || 0) +
+				'　|　conntrack 表 ' + (r.ct_count || 0) + '/' + (r.ct_max || 0) +
+				'　|　间隔 ' + (r.interval || '?') + ' 秒';
+		};
+		x.send();
+	}
+	window.ipdClose = function(){
+		document.getElementById('ipd_modal').style.display = 'none';
+	};
+	window.ipdShow = function(ip){
+		var modal = document.getElementById('ipd_modal');
+		var title = document.getElementById('ipd_title');
+		var body = document.getElementById('ipd_body');
+		if (!modal) return;
+		modal.style.display = 'flex';
+		if (title) title.textContent = ip + ' 的连接';
+		if (body) body.innerHTML = '<tr><td colspan="5" style="color:#888;">加载中…</td></tr>';
+		var x = new XMLHttpRequest();
+		x.open('GET', '<%=url("admin/status/realtime/ipspeed_detail")%>?ip=' + encodeURIComponent(ip) + '&_=' + Date.now(), true);
+		x.onreadystatechange = function(){
+			if (x.readyState !== 4 || x.status !== 200) return;
+			var r;
+			try { r = JSON.parse(x.responseText); } catch(e) { return; }
+			var rows = r.conns || [];
+			if (!rows.length) {
+				body.innerHTML = '<tr><td colspan="5" style="color:#888;">没有活动连接</td></tr>';
+				return;
+			}
+			var html = '';
+			for (var i = 0; i < rows.length; i++) {
+				var c = rows[i];
+				html += '<tr><td>' + c.remote + '</td><td>' + c.proto + '</td><td>' +
+					stateName(c.state) + '</td><td style="text-align:right;">' + fmtBytes(c.up) +
+					'</td><td style="text-align:right;">' + fmtBytes(c.down) + '</td></tr>';
+			}
+			body.innerHTML = html;
+		};
+		x.send();
+	};
+	document.addEventListener('keydown', function(e){
+		if (e.key === 'Escape') ipdClose();
+	});
+	refresh();
+	setInterval(refresh, 2000);
+})();
+</script>
+
+<%+footer%>
