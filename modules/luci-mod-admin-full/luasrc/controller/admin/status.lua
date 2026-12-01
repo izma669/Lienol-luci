@@ -36,6 +36,7 @@ function index()
 	entry({"admin", "status", "realtime", "ipspeed"}, template("admin_status/ipspeed"), _("IP 速率"), 5).leaf = true
 	entry({"admin", "status", "realtime", "ipspeed_status"}, call("action_ipspeed")).leaf = true
 	entry({"admin", "status", "realtime", "ipspeed_detail"}, call("action_ipspeed_detail")).leaf = true
+	entry({"admin", "status", "realtime", "geo_update"}, call("action_geo_update")).leaf = true
 
 	entry({"admin", "status", "realtime", "dnslog"}, template("admin_status/dnslog"), _("DNS 查询"), 6).leaf = true
 	entry({"admin", "status", "realtime", "dnslog_status"}, call("action_dnslog")).leaf = true
@@ -165,6 +166,131 @@ function action_nameinfo(...)
 		limit = 1000
 	}) or { })
 end
+local GEO_DB = "/mnt/mmcblk0p1/geo/ip2region_v4.xdb"
+local GEO_CACHE_FILE = "/tmp/geo.cache"
+local GEO_CACHE = nil
+local GEO_CACHE_DIRTY = false
+
+local function geo_ip2n(ip)
+	local a, b, c, d = ip:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+	if not a then return nil end
+	return a * 16777216 + b * 65536 + c * 256 + d
+end
+
+local function geo_le32(s, i)
+	local a, b, c, d = s:byte(i, i + 3)
+	if not d then return nil end
+	return a + b * 256 + c * 65536 + d * 16777216
+end
+
+local function geo_le16(s, i)
+	local a, b = s:byte(i, i + 1)
+	if not b then return nil end
+	return a + b * 256
+end
+
+local function geo_u32(f, off)
+	f:seek("set", off)
+	local s = f:read(4)
+	if not s or #s < 4 then return nil end
+	return geo_le32(s, 1)
+end
+
+function geo_lookup(ip)
+	local n = geo_ip2n(ip)
+	if not n then return nil end
+	if ip:match("^10%.") or ip:match("^192%.168%.") or ip:match("^172%.1[6-9]%.")
+		or ip:match("^172%.2[0-9]%.") or ip:match("^172%.3[01]%.") or ip:match("^127%.") then
+		return "局域网"
+	end
+	local f = io.open(GEO_DB, "rb")
+	if not f then return nil end
+	local il0 = math.floor(n / 16777216) % 256
+	local il1 = math.floor(n / 65536) % 256
+	local idx = il0 * 256 * 8 + il1 * 8
+	local sp = geo_u32(f, 256 + idx)
+	local ep = geo_u32(f, 256 + idx + 4)
+	if not sp or not ep or ep <= sp then
+		f:close()
+		return nil
+	end
+	local lt, rt = 0, math.floor((ep - sp) / 14) - 1
+	local data = nil
+	while lt <= rt do
+		local mid = math.floor((lt + rt) / 2)
+		f:seek("set", sp + mid * 14)
+		local seg = f:read(14)
+		if not seg or #seg < 14 then break end
+		local sip = geo_le32(seg, 1)
+		local eip = geo_le32(seg, 5)
+		local dlen = geo_le16(seg, 9)
+		local dptr = geo_le32(seg, 11)
+		if n < sip then
+			rt = mid - 1
+		elseif n > eip then
+			lt = mid + 1
+		else
+			f:seek("set", dptr)
+			data = f:read(dlen)
+			break
+		end
+	end
+	f:close()
+	return data
+end
+
+function geo_display(ip)
+	if not GEO_CACHE then
+		GEO_CACHE = {}
+		local fs = require "nixio.fs"
+		local jsonc = require "luci.jsonc"
+		if fs.access(GEO_CACHE_FILE) then
+			local c = jsonc.parse(fs.readfile(GEO_CACHE_FILE) or "")
+			if type(c) == "table" then GEO_CACHE = c end
+		end
+	end
+	local hit = GEO_CACHE[ip]
+	if hit then return hit end
+
+	local raw = geo_lookup(ip)
+	if not raw or raw == "" then
+		GEO_CACHE[ip] = "未知"
+		GEO_DIRTY = true
+		return "未知"
+	end
+	local f1, f2, f3, f4 = raw:match("^([^|]*)|([^|]*)|([^|]*)|([^|]*)")
+	local out
+	if f1 == "中国" then
+		if f2 and f2 ~= "0" and f3 and f3 ~= "0" and f2 ~= f3 then
+			out = f2 .. " " .. f3
+		elseif f2 and f2 ~= "0" then
+			out = f2
+		else
+			out = "中国"
+		end
+		if f4 and f4 ~= "0" and f4 ~= "" then out = out .. " " .. f4 end
+	elseif f1 == "Reserved" then
+		out = "保留地址"
+	elseif f1 and f1 ~= "0" then
+		out = f1
+		if f3 and f3 ~= "0" and f3 ~= "" then out = out .. " " .. f3 end
+		if f4 and f4 ~= "0" and f4 ~= "" and f4 ~= "Reserved" then out = out .. " " .. f4 end
+	else
+		out = "未知"
+	end
+	GEO_CACHE[ip] = out
+	GEO_CACHE_DIRTY = true
+	return out
+end
+
+function geo_cache_save()
+	if not GEO_CACHE_DIRTY then return end
+	local fs = require "nixio.fs"
+	local jsonc = require "luci.jsonc"
+	fs.writefile(GEO_CACHE_FILE, jsonc.stringify(GEO_CACHE) or "")
+	GEO_CACHE_DIRTY = false
+end
+
 function action_ipspeed_detail()
 	local ip = luci.http.formvalue("ip") or ""
 	local out = {}
@@ -194,18 +320,27 @@ function action_ipspeed_detail()
 					end
 					local a, b = srcs[1], dsts[1]
 					local b1, b2 = bts[1] or 0, bts[2] or 0
-					local remote, up, down
+					local remote, rip, up, down
 					if a == ip then
 						remote = (b or "?") .. ":" .. (dports[1] or "?")
+						rip = b
 						up, down = b1, b2
 					elseif b == ip then
 						remote = (a or "?") .. ":" .. (sports[1] or "?")
+						rip = a
 						up, down = b2, b1
 					else
 						remote = nil
 					end
 					if remote then
-						out[#out + 1] = { remote = remote, proto = proto, state = state, up = up, down = down }
+						out[#out + 1] = {
+							remote = remote,
+							proto = proto,
+							state = state,
+							up = up,
+							down = down,
+							loc = (rip and geo_display(rip)) or ""
+						}
 					end
 				end
 			end
@@ -215,9 +350,11 @@ function action_ipspeed_detail()
 	table.sort(out, function(x, y) return (x.up + x.down) > (y.up + y.down) end)
 	local res = {}
 	for i = 1, math.min(#out, 300) do res[i] = out[i] end
+	geo_cache_save()
 	luci.http.prepare_content("application/json")
 	luci.http.write_json({ ip = ip, conns = res })
 end
+
 
 function host_macs()
 	local map = {}
@@ -550,3 +687,443 @@ end
 
 
 
+function geo_cache_reset()
+	GEO_CACHE = nil
+	GEO_CACHE_DIRTY = false
+	local fs = require "nixio.fs"
+	fs.remove(GEO_CACHE_FILE)
+end
+
+function action_geo_update()
+	local sys = require "luci.sys"
+	local fs = require "nixio.fs"
+	local do_upd = (luci.http.formvalue("update") == "1")
+	local out = { db = GEO_DB }
+
+	if do_upd then
+		local tmp = GEO_DB .. ".new"
+		local url = "https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data/ip2region_v4.xdb"
+		sys.call("curl -sL --max-time 300 -o '" .. tmp .. "' '" .. url .. "'")
+		local st = fs.stat(tmp)
+		if st and st.size and st.size > 5000000 then
+			os.rename(tmp, GEO_DB)
+			geo_cache_reset()
+			out.ok = true
+		else
+			if st then fs.remove(tmp) end
+			out.ok = false
+			out.error = "下载失败或文件不完整"
+		end
+	end
+
+	local st = fs.stat(GEO_DB)
+	out.size = (st and st.size) or 0
+	out.time = os.date("%Y-%m-%d %H:%M")
+	luci.http.prepare_content("application/json")
+	luci.http.write_json(out)
+end
+local GEO_COUNTRY = {
+	["United States"] = "美国", ["US"] = "美国",
+	["China"] = "中国", ["CN"] = "中国",
+	["Japan"] = "日本", ["JP"] = "日本",
+	["South Korea"] = "韩国", ["Korea"] = "韩国", ["KR"] = "韩国",
+	["Singapore"] = "新加坡", ["SG"] = "新加坡",
+	["Hong Kong"] = "中国香港", ["HK"] = "中国香港",
+	["Taiwan"] = "中国台湾", ["TW"] = "中国台湾",
+	["Macau"] = "中国澳门", ["MO"] = "中国澳门",
+	["Germany"] = "德国", ["DE"] = "德国",
+	["United Kingdom"] = "英国", ["GB"] = "英国",
+	["France"] = "法国", ["FR"] = "法国",
+	["Netherlands"] = "荷兰", ["NL"] = "荷兰",
+	["Canada"] = "加拿大", ["CA"] = "加拿大",
+	["Australia"] = "澳大利亚", ["AU"] = "澳大利亚",
+	["Russia"] = "俄罗斯", ["RU"] = "俄罗斯",
+	["India"] = "印度", ["IN"] = "印度",
+	["Brazil"] = "巴西", ["BR"] = "巴西",
+	["Italy"] = "意大利", ["IT"] = "意大利",
+	["Spain"] = "西班牙", ["ES"] = "西班牙",
+	["Sweden"] = "瑞典", ["SE"] = "瑞典",
+	["Switzerland"] = "瑞士", ["CH"] = "瑞士",
+	["Norway"] = "挪威", ["NO"] = "挪威",
+	["Denmark"] = "丹麦", ["DK"] = "丹麦",
+	["Finland"] = "芬兰", ["FI"] = "芬兰",
+	["Poland"] = "波兰", ["PL"] = "波兰",
+	["Ireland"] = "爱尔兰", ["IE"] = "爱尔兰",
+	["Belgium"] = "比利时", ["BE"] = "比利时",
+	["Austria"] = "奥地利", ["AT"] = "奥地利",
+	["Czechia"] = "捷克", ["CZ"] = "捷克",
+	["Turkey"] = "土耳其", ["TR"] = "土耳其",
+	["Israel"] = "以色列", ["IL"] = "以色列",
+	["United Arab Emirates"] = "阿联酋", ["AE"] = "阿联酋",
+	["Saudi Arabia"] = "沙特阿拉伯", ["SA"] = "沙特阿拉伯",
+	["Egypt"] = "埃及", ["EG"] = "埃及",
+	["South Africa"] = "南非", ["ZA"] = "南非",
+	["Nigeria"] = "尼日利亚", ["NG"] = "尼日利亚",
+	["Mexico"] = "墨西哥", ["MX"] = "墨西哥",
+	["Argentina"] = "阿根廷", ["AR"] = "阿根廷",
+	["Chile"] = "智利", ["CL"] = "智利",
+	["Colombia"] = "哥伦比亚", ["CO"] = "哥伦比亚",
+	["Peru"] = "秘鲁", ["PE"] = "秘鲁",
+	["New Zealand"] = "新西兰", ["NZ"] = "新西兰",
+	["Thailand"] = "泰国", ["TH"] = "泰国",
+	["Vietnam"] = "越南", ["VN"] = "越南",
+	["Malaysia"] = "马来西亚", ["MY"] = "马来西亚",
+	["Indonesia"] = "印度尼西亚", ["ID"] = "印度尼西亚",
+	["Philippines"] = "菲律宾", ["PH"] = "菲律宾",
+	["Pakistan"] = "巴基斯坦", ["PK"] = "巴基斯坦",
+	["Bangladesh"] = "孟加拉国", ["BD"] = "孟加拉国",
+	["Ukraine"] = "乌克兰", ["UA"] = "乌克兰",
+	["Romania"] = "罗马尼亚", ["RO"] = "罗马尼亚",
+	["Greece"] = "希腊", ["GR"] = "希腊",
+	["Portugal"] = "葡萄牙", ["PT"] = "葡萄牙",
+	["Hungary"] = "匈牙利", ["HU"] = "匈牙利",
+	["Bulgaria"] = "保加利亚", ["BG"] = "保加利亚",
+	["Kazakhstan"] = "哈萨克斯坦", ["KZ"] = "哈萨克斯坦",
+	["Iran"] = "伊朗", ["IR"] = "伊朗",
+	["Iraq"] = "伊拉克", ["IQ"] = "伊拉克",
+	["Mongolia"] = "蒙古", ["MN"] = "蒙古",
+	["Nepal"] = "尼泊尔", ["NP"] = "尼泊尔",
+	["Sri Lanka"] = "斯里兰卡", ["LK"] = "斯里兰卡",
+	["Myanmar"] = "缅甸", ["MM"] = "缅甸",
+	["Cambodia"] = "柬埔寨", ["KH"] = "柬埔寨",
+	["Laos"] = "老挝", ["LA"] = "老挝",
+	["Brunei"] = "文莱", ["BN"] = "文莱",
+	["Qatar"] = "卡塔尔", ["QA"] = "卡塔尔",
+	["Kuwait"] = "科威特", ["KW"] = "科威特",
+	["Luxembourg"] = "卢森堡", ["LU"] = "卢森堡",
+	["Iceland"] = "冰岛", ["IS"] = "冰岛",
+	["Estonia"] = "爱沙尼亚", ["EE"] = "爱沙尼亚",
+	["Latvia"] = "拉脱维亚", ["LV"] = "拉脱维亚",
+	["Lithuania"] = "立陶宛", ["LT"] = "立陶宛",
+	["Croatia"] = "克罗地亚", ["HR"] = "克罗地亚",
+	["Serbia"] = "塞尔维亚", ["RS"] = "塞尔维亚",
+	["Slovakia"] = "斯洛伐克", ["SK"] = "斯洛伐克",
+	["Slovenia"] = "斯洛文尼亚", ["SI"] = "斯洛文尼亚",
+	["Belarus"] = "白俄罗斯", ["BY"] = "白俄罗斯",
+	["Georgia"] = "格鲁吉亚", ["GE"] = "格鲁吉亚",
+	["Uzbekistan"] = "乌兹别克斯坦", ["UZ"] = "乌兹别克斯坦",
+	["Panama"] = "巴拿马", ["PA"] = "巴拿马",
+	["Costa Rica"] = "哥斯达黎加", ["CR"] = "哥斯达黎加",
+	["Cuba"] = "古巴", ["CU"] = "古巴",
+	["Uruguay"] = "乌拉圭", ["UY"] = "乌拉圭",
+	["Venezuela"] = "委内瑞拉", ["VE"] = "委内瑞拉",
+	["Ecuador"] = "厄瓜多尔", ["EC"] = "厄瓜多尔",
+	["Bolivia"] = "玻利维亚", ["BO"] = "玻利维亚",
+	["Paraguay"] = "巴拉圭", ["PY"] = "巴拉圭",
+}
+
+local GEO_CITY = {
+	["Mountain View"] = "山景城", ["San Francisco"] = "旧金山", ["Los Angeles"] = "洛杉矶",
+	["Seattle"] = "西雅图", ["New York"] = "纽约", ["Washington"] = "华盛顿",
+	["Chicago"] = "芝加哥", ["Dallas"] = "达拉斯", ["Atlanta"] = "亚特兰大",
+	["Miami"] = "迈阿密", ["Ashburn"] = "阿什本", ["Leesburg"] = "利斯堡",
+	["San Jose"] = "圣何塞", ["Houston"] = "休斯顿", ["Denver"] = "丹佛",
+	["Boston"] = "波士顿", ["Phoenix"] = "凤凰城", ["Portland"] = "波特兰",
+	["London"] = "伦敦", ["Paris"] = "巴黎", ["Frankfurt"] = "法兰克福",
+	["Amsterdam"] = "阿姆斯特丹", ["Berlin"] = "柏林", ["Munich"] = "慕尼黑",
+	["Dublin"] = "都柏林", ["Madrid"] = "马德里", ["Milan"] = "米兰",
+	["Tokyo"] = "东京", ["Osaka"] = "大阪", ["Seoul"] = "首尔",
+	["Singapore"] = "新加坡", ["Hong Kong"] = "中国香港", ["Taipei"] = "台北",
+	["Sydney"] = "悉尼", ["Melbourne"] = "墨尔本", ["Toronto"] = "多伦多",
+	["Vancouver"] = "温哥华", ["Brussels"] = "布鲁塞尔", ["Brisbane"] = "布里斯班",
+	["Moscow"] = "莫斯科", ["Stockholm"] = "斯德哥尔摩", ["Zurich"] = "苏黎世",
+	["Oslo"] = "奥斯陆", ["Helsinki"] = "赫尔辛基", ["Copenhagen"] = "哥本哈根",
+	["Bangkok"] = "曼谷", ["Kuala Lumpur"] = "吉隆坡", ["Jakarta"] = "雅加达",
+	["Mumbai"] = "孟买", ["Delhi"] = "德里", ["Dubai"] = "迪拜",
+	["Istanbul"] = "伊斯坦布尔", ["Tel Aviv"] = "特拉维夫", ["Cairo"] = "开罗",
+	["Johannesburg"] = "约翰内斯堡", ["Sao Paulo"] = "圣保罗", ["Buenos Aires"] = "布宜诺斯艾利斯",
+	["Mexico City"] = "墨西哥城", ["Santiago"] = "圣地亚哥", ["Lima"] = "利马",
+}
+
+function geo_display(ip)
+	if not GEO_CACHE then
+		GEO_CACHE = {}
+		local fs = require "nixio.fs"
+		local jsonc = require "luci.jsonc"
+		if fs.access(GEO_CACHE_FILE) then
+			local c = jsonc.parse(fs.readfile(GEO_CACHE_FILE) or "")
+			if type(c) == "table" then GEO_CACHE = c end
+		end
+	end
+	local hit = GEO_CACHE[ip]
+	if hit then return hit end
+
+	local raw = geo_lookup(ip)
+	if not raw or raw == "" then
+		GEO_CACHE[ip] = "未知"
+		GEO_CACHE_DIRTY = true
+		return "未知"
+	end
+	local f1, f2, f3, f4, f5 = raw:match("^([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)")
+	if not f1 then f1 = raw end
+	local out
+	if f1 == "中国" then
+		if f2 and f2 ~= "0" and f3 and f3 ~= "0" and f2 ~= f3 then
+			out = f2 .. " " .. f3
+		elseif f2 and f2 ~= "0" then
+			out = f2
+		else
+			out = "中国"
+		end
+		if f4 and f4 ~= "0" and f4 ~= "" then out = out .. " " .. f4 end
+	elseif f1 == "Reserved" then
+		out = "保留地址"
+	elseif f1 and f1 ~= "0" then
+		local cname = GEO_COUNTRY[f1] or GEO_COUNTRY[(f5 or ""):upper()] or f1
+		local city = ""
+		if f3 and f3 ~= "0" and f3 ~= "" then
+			city = GEO_CITY[f3] or f3
+		end
+		out = cname
+		if city ~= "" then out = out .. " " .. city end
+		if f4 and f4 ~= "0" and f4 ~= "" and f4 ~= "Reserved" then out = out .. " " .. f4 end
+	else
+		out = "未知"
+	end
+	GEO_CACHE[ip] = out
+	GEO_CACHE_DIRTY = true
+	return out
+end
+local GEO_CITY_MORE = {
+	["Las Vegas"] = "拉斯维加斯", ["Council Bluffs"] = "康瑟尔布拉夫斯", ["The Dalles"] = "达尔斯",
+	["Sunnyvale"] = "桑尼维尔", ["Palo Alto"] = "帕洛阿尔托", ["Reston"] = "雷斯顿",
+	["Columbus"] = "哥伦布", ["Kansas City"] = "堪萨斯城", ["Salt Lake City"] = "盐湖城",
+	["Reno"] = "里诺", ["San Diego"] = "圣迭戈", ["Sacramento"] = "萨克拉门托",
+	["Austin"] = "奥斯汀", ["Nashville"] = "纳什维尔", ["Charlotte"] = "夏洛特",
+	["Raleigh"] = "罗利", ["Detroit"] = "底特律", ["Minneapolis"] = "明尼阿波利斯",
+	["St. Louis"] = "圣路易斯", ["Pittsburgh"] = "匹兹堡", ["Philadelphia"] = "费城",
+	["Baltimore"] = "巴尔的摩", ["Tampa"] = "坦帕", ["Orlando"] = "奥兰多",
+	["New Orleans"] = "新奥尔良", ["Oklahoma City"] = "俄克拉何马城", ["Omaha"] = "奥马哈",
+	["Albuquerque"] = "阿尔伯克基", ["Tucson"] = "图森", ["Honolulu"] = "檀香山",
+	["Anchorage"] = "安克雷奇", ["San Antonio"] = "圣安东尼奥", ["Jacksonville"] = "杰克逊维尔",
+	["Memphis"] = "孟菲斯", ["Louisville"] = "路易斯维尔", ["Richmond"] = "里士满",
+	["Buffalo"] = "布法罗", ["Hartford"] = "哈特福德", ["Providence"] = "普罗维登斯",
+	["Manchester"] = "曼彻斯特", ["Edinburgh"] = "爱丁堡", ["Marseille"] = "马赛",
+	["Lyon"] = "里昂", ["Hamburg"] = "汉堡", ["Stuttgart"] = "斯图加特",
+	["Dusseldorf"] = "杜塞尔多夫", ["Düsseldorf"] = "杜塞尔多夫", ["Vienna"] = "维也纳",
+	["Prague"] = "布拉格", ["Warsaw"] = "华沙", ["Budapest"] = "布达佩斯",
+	["Bucharest"] = "布加勒斯特", ["Athens"] = "雅典", ["Lisbon"] = "里斯本",
+	["Barcelona"] = "巴塞罗那", ["Rome"] = "罗马", ["Naples"] = "那不勒斯",
+	["Geneva"] = "日内瓦", ["Tallinn"] = "塔林", ["Riga"] = "里加",
+	["Vilnius"] = "维尔纽斯", ["Kyiv"] = "基辅", ["Kiev"] = "基辅",
+	["St Petersburg"] = "圣彼得堡", ["Novosibirsk"] = "新西伯利亚", ["Almaty"] = "阿拉木图",
+	["Tashkent"] = "塔什干", ["Tehran"] = "德黑兰", ["Baghdad"] = "巴格达",
+	["Riyadh"] = "利雅得", ["Jeddah"] = "吉达", ["Doha"] = "多哈",
+	["Kuwait City"] = "科威特城", ["Karachi"] = "卡拉奇", ["Lahore"] = "拉合尔",
+	["Islamabad"] = "伊斯兰堡", ["Dhaka"] = "达卡", ["Yangon"] = "仰光",
+	["Hanoi"] = "河内", ["Ho Chi Minh City"] = "胡志明市", ["Phnom Penh"] = "金边",
+	["Vientiane"] = "万象", ["Manila"] = "马尼拉", ["Cebu"] = "宿务",
+	["Surabaya"] = "泗水", ["Bandung"] = "万隆", ["Chiang Mai"] = "清迈",
+	["Penang"] = "槟城", ["Kaohsiung"] = "高雄", ["Macau"] = "澳门",
+	["Busan"] = "釜山", ["Nagoya"] = "名古屋", ["Fukuoka"] = "福冈",
+	["Sapporo"] = "札幌", ["Perth"] = "珀斯", ["Auckland"] = "奥克兰",
+	["Wellington"] = "惠灵顿", ["Montreal"] = "蒙特利尔", ["Ottawa"] = "渥太华",
+	["Calgary"] = "卡尔加里", ["Edmonton"] = "埃德蒙顿", ["Winnipeg"] = "温尼伯",
+	["Guadalajara"] = "瓜达拉哈拉", ["Monterrey"] = "蒙特雷", ["Rio de Janeiro"] = "里约热内卢",
+	["Brasilia"] = "巴西利亚", ["Bogota"] = "波哥大", ["Quito"] = "基多",
+	["Caracas"] = "加拉加斯", ["Havana"] = "哈瓦那", ["Panama City"] = "巴拿马城",
+	["Cape Town"] = "开普敦", ["Durban"] = "德班", ["Nairobi"] = "内罗毕",
+	["Lagos"] = "拉各斯", ["Accra"] = "阿克拉", ["Casablanca"] = "卡萨布兰卡",
+	["Tunis"] = "突尼斯", ["Algiers"] = "阿尔及尔", ["Jerusalem"] = "耶路撒冷",
+	["Ankara"] = "安卡拉", ["Amman"] = "安曼", ["Beirut"] = "贝鲁特",
+	["Baku"] = "巴库", ["Tbilisi"] = "第比利斯", ["Yerevan"] = "埃里温",
+	["Minsk"] = "明斯克",
+}
+
+for k, v in pairs(GEO_CITY_MORE) do
+	if not GEO_CITY[k] then GEO_CITY[k] = v end
+end
+local GEO_CUR_DB = nil
+
+function geo_enabled()
+	local uci = require("luci.model.uci").cursor()
+	local v = uci:get("geoip", "@geoip[0]", "enabled")
+	if v == nil then return true end
+	return v == "1"
+end
+
+function geo_db_path()
+	local fs = require "nixio.fs"
+	local uci = require("luci.model.uci").cursor()
+	local p = uci:get("geoip", "@geoip[0]", "db_path")
+	if p and p ~= "" and fs.access(p) then return p end
+	local cands = {
+		"/mnt/mmcblk0p1/geo/ip2region_v4.xdb",
+		"/mnt/sda1/geo/ip2region_v4.xdb",
+		"/overlay/usr/share/geo/ip2region_v4.xdb",
+		"/usr/share/geo/ip2region_v4.xdb",
+		"/tmp/geo/ip2region_v4.xdb",
+	}
+	for _, c in ipairs(cands) do
+		if fs.access(c) then return c end
+	end
+	if p and p ~= "" then return p end
+	return "/mnt/mmcblk0p1/geo/ip2region_v4.xdb"
+end
+
+function geo_lookup(ip)
+	if not geo_enabled() then return nil end
+	local n = geo_ip2n(ip)
+	if not n then return nil end
+	if ip:match("^10%.") or ip:match("^192%.168%.") or ip:match("^172%.1[6-9]%.")
+		or ip:match("^172%.2[0-9]%.") or ip:match("^172%.3[01]%.") or ip:match("^127%.") then
+		return "局域网"
+	end
+	local db = geo_db_path()
+	local f = io.open(db, "rb")
+	if not f then return nil end
+	local il0 = math.floor(n / 16777216) % 256
+	local il1 = math.floor(n / 65536) % 256
+	local idx = il0 * 256 * 8 + il1 * 8
+	local sp = geo_u32(f, 256 + idx)
+	local ep = geo_u32(f, 256 + idx + 4)
+	if not sp or not ep or ep <= sp then
+		f:close()
+		return nil
+	end
+	local lt, rt = 0, math.floor((ep - sp) / 14) - 1
+	local data = nil
+	while lt <= rt do
+		local mid = math.floor((lt + rt) / 2)
+		f:seek("set", sp + mid * 14)
+		local seg = f:read(14)
+		if not seg or #seg < 14 then break end
+		local sip = geo_le32(seg, 1)
+		local eip = geo_le32(seg, 5)
+		local dlen = geo_le16(seg, 9)
+		local dptr = geo_le32(seg, 11)
+		if n < sip then
+			rt = mid - 1
+		elseif n > eip then
+			lt = mid + 1
+		else
+			f:seek("set", dptr)
+			data = f:read(dlen)
+			break
+		end
+	end
+	f:close()
+	return data
+end
+
+function geo_display(ip)
+	if not geo_enabled() then return "" end
+	local db = geo_db_path()
+	if GEO_CUR_DB ~= db then
+		GEO_CACHE = {}
+		GEO_CUR_DB = db
+		GEO_CACHE_DIRTY = false
+	end
+	if not GEO_CACHE then
+		GEO_CACHE = {}
+		local fs = require "nixio.fs"
+		local jsonc = require "luci.jsonc"
+		if fs.access(GEO_CACHE_FILE) then
+			local c = jsonc.parse(fs.readfile(GEO_CACHE_FILE) or "")
+			if type(c) == "table" then GEO_CACHE = c end
+		end
+	end
+	local hit = GEO_CACHE[ip]
+	if hit then return hit end
+
+	local raw = geo_lookup(ip)
+	if not raw or raw == "" then
+		GEO_CACHE[ip] = "未知"
+		GEO_CACHE_DIRTY = true
+		return "未知"
+	end
+	local f1, f2, f3, f4, f5 = raw:match("^([^|]*)|([^|]*)|([^|]*)|([^|]*)|([^|]*)")
+	if not f1 then f1 = raw end
+	local out
+	if f1 == "中国" then
+		if f2 and f2 ~= "0" and f3 and f3 ~= "0" and f2 ~= f3 then
+			out = f2 .. " " .. f3
+		elseif f2 and f2 ~= "0" then
+			out = f2
+		else
+			out = "中国"
+		end
+		if f4 and f4 ~= "0" and f4 ~= "" then out = out .. " " .. f4 end
+	elseif f1 == "Reserved" then
+		out = "保留地址"
+	elseif f1 and f1 ~= "0" then
+		local cname = GEO_COUNTRY[f1] or GEO_COUNTRY[(f5 or ""):upper()] or f1
+		local city = ""
+		if f3 and f3 ~= "0" and f3 ~= "" then
+			city = GEO_CITY[f3] or f3
+		end
+		out = cname
+		if city ~= "" then out = out .. " " .. city end
+		if f4 and f4 ~= "0" and f4 ~= "" and f4 ~= "Reserved" then out = out .. " " .. f4 end
+	else
+		out = "未知"
+	end
+	GEO_CACHE[ip] = out
+	GEO_CACHE_DIRTY = true
+	return out
+end
+
+function action_geo_update()
+	local sys = require "luci.sys"
+	local fs = require "nixio.fs"
+	local uci = require("luci.model.uci").cursor()
+	local out = {}
+
+	local en = luci.http.formvalue("enabled")
+	if en ~= nil then
+		uci:set("geoip", "@geoip[0]", "enabled", (en == "1") and "1" or "0")
+		uci:commit("geoip")
+		geo_cache_reset()
+	end
+	local path = luci.http.formvalue("path")
+	if path and path ~= "" then
+		uci:set("geoip", "@geoip[0]", "db_path", path)
+		uci:commit("geoip")
+		geo_cache_reset()
+	end
+
+	if luci.http.formvalue("update") == "1" then
+		local db = geo_db_path()
+		local dir = db:match("^(.*)/[^/]*$") or "/tmp"
+		sys.call("mkdir -p '" .. dir .. "'")
+		local tmp = db .. ".new"
+		local url = "https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data/ip2region_v4.xdb"
+		sys.call("curl -sL --max-time 300 -o '" .. tmp .. "' '" .. url .. "'")
+		local st = fs.stat(tmp)
+		if st and st.size and st.size > 5000000 then
+			os.rename(tmp, db)
+			geo_cache_reset()
+			out.ok = true
+		else
+			if st then fs.remove(tmp) end
+			out.ok = false
+			out.error = "下载失败或文件不完整（检查目录是否可写）"
+		end
+	end
+
+	local db = geo_db_path()
+	local st = fs.stat(db)
+	out.db = db
+	out.enabled = geo_enabled()
+	out.size = (st and st.size) or 0
+	out.time = os.date("%Y-%m-%d %H:%M")
+	luci.http.prepare_content("application/json")
+	luci.http.write_json(out)
+end
+function geo_db_path()
+	local uci = require("luci.model.uci").cursor()
+	local p = uci:get("geoip", "@geoip[0]", "db_path")
+	if p and p ~= "" then return p end
+	local fs = require "nixio.fs"
+	local cands = {
+		"/mnt/mmcblk0p1/geo/ip2region_v4.xdb",
+		"/mnt/sda1/geo/ip2region_v4.xdb",
+		"/overlay/usr/share/geo/ip2region_v4.xdb",
+		"/usr/share/geo/ip2region_v4.xdb",
+		"/tmp/geo/ip2region_v4.xdb",
+	}
+	for _, c in ipairs(cands) do
+		if fs.access(c) then return c end
+	end
+	return "/mnt/mmcblk0p1/geo/ip2region_v4.xdb"
+end
