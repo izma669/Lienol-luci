@@ -4,7 +4,14 @@
 
 <%+header%>
 
-<h2 name="content">IP 实时速率</h2>
+<h2 name="content" style="display:flex;align-items:center;flex-wrap:wrap;gap:10px;">IP 实时速率
+	<span style="margin-left:auto;font-size:12px;font-weight:normal;display:flex;align-items:center;gap:10px;">
+		<label style="white-space:nowrap;"><input type="checkbox" id="geo_en" /> 显示IP归属地</label>
+		<button type="button" class="cbi-button" id="geo_path_btn" style="font-size:12px;padding:2px 8px;white-space:nowrap;">数据库存放路径</button>
+		<button type="button" class="cbi-button" id="geo_upd_btn" style="font-size:12px;padding:2px 8px;white-space:nowrap;">更新数据库</button>
+		<span id="geo_upd_msg" style="color:#888;white-space:nowrap;"></span>
+	</span>
+</h2>
 
 <fieldset class="cbi-section">
 	<table class="cbi-section-table" style="width:100%;">
@@ -40,12 +47,27 @@
 					<th style="text-align:left;">状态</th>
 					<th style="text-align:right;">上行</th>
 					<th style="text-align:right;">下行</th>
+					<th style="text-align:left;">IP归属地</th>
 				</tr>
 			</thead>
 			<tbody id="ipd_body">
-				<tr><td colspan="5" style="color:#888;">加载中…</td></tr>
+				<tr><td colspan="6" style="color:#888;">加载中…</td></tr>
 			</tbody>
 		</table>
+	</div>
+</div>
+
+<div id="geo_path_modal" style="display:none;position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.55);z-index:99999;align-items:center;justify-content:center;">
+	<div style="background:#fff;border-radius:6px;width:90%;max-width:640px;padding:16px;">
+		<div style="font-weight:bold;margin-bottom:10px;">数据库存放路径</div>
+		<input type="text" id="geo_path_input" style="width:100%;" placeholder="/mnt/mmcblk0p1/geo/ip2region_v4.xdb" />
+		<div style="font-size:12px;color:#888;margin-top:6px;">
+			建议放 SD 卡 / U 盘；没有外置存储时可放 /overlay/usr/share/geo/（占内置闪存约 11MB）。
+		</div>
+		<div style="margin-top:12px;text-align:right;">
+			<button type="button" class="cbi-button" id="geo_path_cancel">取消</button>
+			<button type="button" class="cbi-button cbi-button-apply" id="geo_path_save">保存</button>
+		</div>
 	</div>
 </div>
 
@@ -120,8 +142,8 @@
 		var html = '';
 		for (var i = 0; i < hosts.length; i++) {
 			var h = hosts[i];
-			var name = (h.name && h.name !== '') ? ' (' + h.name + ')' : '';
-			var mac = (h.mac && h.mac !== '') ? ' <span style="color:#aaa;font-size:12px;">' + h.mac + '</span>' : '';
+			var name = (h.name && h.name !== '') ? ' <span style="margin-left:10px;">(' + h.name + ')</span>' : '';
+			var mac = (h.mac && h.mac !== '') ? ' <span style="color:#aaa;font-size:12px;margin-left:10px;">' + h.mac + '</span>' : '';
 			var style = h.idle ? ' style="color:#999;"' : '';
 			var down = h.idle ? '—' : fmt(h.down);
 			var up = h.idle ? '—' : fmt(h.up);
@@ -177,7 +199,7 @@
 			try { r = JSON.parse(x.responseText); } catch(e) { return; }
 			var rows = r.conns || [];
 			if (!rows.length) {
-				body.innerHTML = '<tr><td colspan="5" style="color:#888;">没有活动连接</td></tr>';
+				body.innerHTML = '<tr><td colspan="6" style="color:#888;">没有活动连接</td></tr>';
 				return;
 			}
 			var html = '';
@@ -185,7 +207,8 @@
 				var c = rows[i];
 				html += '<tr><td>' + c.remote + '</td><td>' + c.proto + '</td><td>' +
 					stateName(c.state) + '</td><td style="text-align:right;">' + fmtBytes(c.up) +
-					'</td><td style="text-align:right;">' + fmtBytes(c.down) + '</td></tr>';
+					'</td><td style="text-align:right;">' + fmtBytes(c.down) +
+					'</td><td>' + (c.loc || '-') + '</td></tr>';
 			}
 			body.innerHTML = html;
 		};
@@ -194,6 +217,89 @@
 	document.addEventListener('keydown', function(e){
 		if (e.key === 'Escape') ipdClose();
 	});
+	function geoInfo(){
+		var m = document.getElementById('geo_upd_msg');
+		var ce = document.getElementById('geo_en');
+		var x = new XMLHttpRequest();
+		x.open('GET', '<%=url("admin/status/realtime/geo_update")%>?_=' + Date.now(), true);
+		x.onreadystatechange = function(){
+			if (x.readyState !== 4 || x.status !== 200) return;
+			try {
+				var r = JSON.parse(x.responseText);
+				if (ce) ce.checked = !!r.enabled;
+				var pi = document.getElementById('geo_path_input');
+				if (pi && r.db) pi.value = r.db;
+				if (m) {
+					if (r.enabled) {
+						m.innerHTML = r.size ? ('当前库：' + (r.size/1048576).toFixed(1) + ' MB') : '未找到数据库';
+					} else {
+						m.innerHTML = '归属地已关闭';
+					}
+				}
+			} catch(e) {}
+		};
+		x.send();
+	}
+	var gb = document.getElementById('geo_upd_btn');
+	if (gb) gb.onclick = function(){
+		var m = document.getElementById('geo_upd_msg');
+		gb.disabled = true;
+		if (m) m.innerHTML = '正在下载更新（约 11MB，请稍候）…';
+		var x = new XMLHttpRequest();
+		x.open('POST', '<%=url("admin/status/realtime/geo_update")%>', true);
+		x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+		x.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+		x.onreadystatechange = function(){
+			if (x.readyState !== 4) return;
+			gb.disabled = false;
+			if (m) {
+				try {
+					var r = JSON.parse(x.responseText);
+					if (r.ok) m.innerHTML = '更新成功，当前库 ' + (r.size/1048576).toFixed(1) + ' MB';
+					else m.innerHTML = '更新失败：' + (r.error || '未知错误');
+				} catch(e) { m.innerHTML = '更新失败（响应异常）'; }
+			}
+		};
+		x.send('update=1');
+	};
+	var ce = document.getElementById('geo_en');
+	if (ce) ce.onchange = function(){
+		var on = this.checked;
+		var x = new XMLHttpRequest();
+		x.open('POST', '<%=url("admin/status/realtime/geo_update")%>', true);
+		x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+		x.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+		x.onreadystatechange = function(){ if (x.readyState === 4) { geoInfo(); refresh(); } };
+		x.send('enabled=' + (on ? '1' : '0'));
+	};
+	var pb = document.getElementById('geo_path_btn');
+	if (pb) pb.onclick = function(){
+		var modal = document.getElementById('geo_path_modal');
+		if (modal) modal.style.display = 'flex';
+	};
+	var pc = document.getElementById('geo_path_cancel');
+	if (pc) pc.onclick = function(){
+		var modal = document.getElementById('geo_path_modal');
+		if (modal) modal.style.display = 'none';
+	};
+	var ps = document.getElementById('geo_path_save');
+	if (ps) ps.onclick = function(){
+		var v = (document.getElementById('geo_path_input') || {}).value || '';
+		if (!v) { alert('请输入数据库路径'); return; }
+		var x = new XMLHttpRequest();
+		x.open('POST', '<%=url("admin/status/realtime/geo_update")%>', true);
+		x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+		x.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+		x.onreadystatechange = function(){
+			if (x.readyState !== 4) return;
+			var modal = document.getElementById('geo_path_modal');
+			if (modal) modal.style.display = 'none';
+			geoInfo();
+			refresh();
+		};
+		x.send('path=' + encodeURIComponent(v));
+	};
+	geoInfo();
 	refresh();
 	setInterval(refresh, 2000);
 })();
