@@ -121,6 +121,7 @@
 		for (var i = 0; i < hosts.length; i++) {
 			var h = hosts[i];
 			var name = (h.name && h.name !== '') ? ' (' + h.name + ')' : '';
+			var mac = (h.mac && h.mac !== '') ? ' <span style="color:#aaa;font-size:12px;">' + h.mac + '</span>' : '';
 			var style = h.idle ? ' style="color:#999;"' : '';
 			var down = h.idle ? '—' : fmt(h.down);
 			var up = h.idle ? '—' : fmt(h.up);
@@ -130,7 +131,7 @@
 			var pps = h.idle ? '—' : ((h.pps || 0) + ' pps');
 			var link = '<a href="#" onclick="ipdShow(\'' + h.ip + '\');return false;" style="text-decoration:none;">' +
 				cn + ' (' + ct + '/' + cu + ')</a>';
-			html += '<tr' + style + '><td>' + h.ip + name + '</td>' +
+			html += '<tr' + style + '><td>' + h.ip + mac + name + '</td>' +
 				'<td style="text-align:right;">' + link + '</td>' +
 				'<td style="text-align:right;">' + down + '</td>' +
 				'<td style="text-align:right;">' + up + '</td>' +
