@@ -219,6 +219,31 @@ function action_ipspeed_detail()
 	luci.http.write_json({ ip = ip, conns = res })
 end
 
+function host_macs()
+	local map = {}
+	local f = io.open("/proc/net/arp", "r")
+	if f then
+		for l in f:lines() do
+			local ip, mac = l:match("^(%d+%.%d+%.%d+%.%d+)%s+%S+%s+%S+%s+(%S+)")
+			if ip and mac and mac ~= "00:00:00:00:00:00" then
+				map[ip] = string.upper(mac)
+			end
+		end
+		f:close()
+	end
+	f = io.open("/tmp/dhcp.leases", "r")
+	if f then
+		for l in f:lines() do
+			local mac, ip = l:match("^%S+ (%S+) (%S+)")
+			if ip and mac and not map[ip] then
+				map[ip] = string.upper(mac)
+			end
+		end
+		f:close()
+	end
+	return map
+end
+
 function action_ipspeed()
 	local sys = require "luci.sys"
 	local jsonc = require "luci.jsonc"
@@ -311,6 +336,7 @@ function action_ipspeed()
 	if dt < 1 then dt = 1 end
 
 	local names = host_names()
+	local macs = host_macs()
 	local knownf = "/tmp/ipspeed.known"
 	local known = {}
 	if fs.access(knownf) then
@@ -336,12 +362,13 @@ function action_ipspeed()
 		if dd < 0 then dd = 0 end
 		local cn = conns[ipx] or 0
 		local ctcp, cudp = tcpn[ipx] or 0, udpn[ipx] or 0
+		local mc = macs[ipx] or (known[ipx] and known[ipx].mac) or ""
 		if ipx ~= ipaddr and (du > 0 or dd > 0) then
 			local nm = names[ipx] or (known[ipx] and known[ipx].name) or ""
 			hosts[#hosts + 1] = { ip = ipx, up = math.floor(du), down = math.floor(dd),
-				conns = cn, tcp = ctcp, udp = cudp, pps = math.floor(pu + pd), name = nm }
+				conns = cn, tcp = ctcp, udp = cudp, pps = math.floor(pu + pd), name = nm, mac = mc }
 			active[ipx] = true
-			known[ipx] = { name = nm, last = now }
+			known[ipx] = { name = nm, last = now, mac = mc }
 			tu = tu + du
 			td = td + dd
 			tp = tp + pu + pd
@@ -349,9 +376,9 @@ function action_ipspeed()
 		elseif ipx ~= ipaddr then
 			local nm2 = names[ipx] or (known[ipx] and known[ipx].name) or ""
 			hosts[#hosts + 1] = { ip = ipx, up = 0, down = 0, conns = cn,
-				tcp = ctcp, udp = cudp, pps = 0, name = nm2, idle = true }
+				tcp = ctcp, udp = cudp, pps = 0, name = nm2, mac = mc, idle = true }
 			active[ipx] = true
-			known[ipx] = { name = nm2, last = now }
+			known[ipx] = { name = nm2, last = now, mac = mc }
 			tc = tc + cn
 		end
 	end
@@ -360,7 +387,8 @@ function action_ipspeed()
 		if ipx ~= ipaddr and not active[ipx] then
 			if (now - (k.last or 0)) <= 7 * 86400 then
 				hosts[#hosts + 1] = { ip = ipx, up = 0, down = 0, conns = 0,
-					tcp = 0, udp = 0, pps = 0, name = names[ipx] or k.name or "", idle = true }
+					tcp = 0, udp = 0, pps = 0, name = names[ipx] or k.name or "",
+					mac = macs[ipx] or k.mac or "", idle = true }
 			else
 				known[ipx] = nil
 			end
@@ -401,6 +429,7 @@ function action_ipspeed()
 		interval = dt
 	})
 end
+
 
 
 
