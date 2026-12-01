@@ -1,0 +1,124 @@
+<%#
+ Licensed to the public under the Apache License 2.0.
+-%>
+
+<%+header%>
+
+<h2 name="content">DNS 查询</h2>
+
+<fieldset class="cbi-section">
+	<div style="margin-bottom:10px;">
+		<label style="margin-right:14px;"><input type="checkbox" id="dnslog_en" /> 启用查询日志</label>
+		<label style="margin-right:8px;">时长</label>
+		<select id="dnslog_min" class="cbi-input-select">
+			<option value="1">1 分钟</option>
+			<option value="5" selected>5 分钟</option>
+			<option value="10">10 分钟</option>
+			<option value="30">30 分钟</option>
+			<option value="60">60 分钟</option>
+		</select>
+		<button class="cbi-button cbi-button-apply" id="dnslog_refresh" style="margin-left:10px;">刷新</button>
+		<span id="dnslog_state" style="margin-left:12px;color:#888;font-size:13px;"></span>
+	</div>
+	<div style="margin-bottom:8px;">
+		<input type="text" id="dnslog_filter" placeholder="按客户端 IP 或域名过滤…" style="width:280px;" />
+	</div>
+	<div style="max-height:60vh;overflow:auto;">
+		<table class="cbi-section-table" style="width:100%;">
+			<thead>
+				<tr>
+					<th style="text-align:left;">时间</th>
+					<th style="text-align:left;">客户端</th>
+					<th style="text-align:left;">类型</th>
+					<th style="text-align:left;">域名</th>
+				</tr>
+			</thead>
+			<tbody id="dnslog_body">
+				<tr><td colspan="4" style="color:#888;">正在读取…</td></tr>
+			</tbody>
+		</table>
+	</div>
+	<div style="color:#888;font-size:12px;margin-top:8px;">
+		日志写到 /tmp/dnsqueries.log（内存，不写闪存），超过 1MB 自动只保留最近 256KB；最多显示最近 1000 条。
+		开启后 dnsmasq 会重启一次以应用 log-queries；到达设定时长会自动关闭并清理日志配置，避免一直占用资源。DoH/DoT 查询看不到。
+	</div>
+</fieldset>
+
+<script type="text/javascript">
+(function(){
+	var base = '<%=url("admin/status/realtime/dnslog_status")%>';
+	var data = [];
+
+	function esc(s){
+		return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+	}
+	function fmtRemain(s){
+		s = parseInt(s, 10) || 0;
+		if (s <= 0) return '0:00';
+		var m = Math.floor(s / 60), ss = s % 60;
+		return m + ':' + (ss < 10 ? '0' : '') + ss;
+	}
+	function render(){
+		var tb = document.getElementById('dnslog_body');
+		if (!tb) return;
+		var f = (document.getElementById('dnslog_filter') || {}).value || '';
+		f = f.trim().toLowerCase();
+		var html = '';
+		var n = 0;
+		for (var i = 0; i < data.length; i++) {
+			var d = data[i];
+			if (f && d.client.toLowerCase().indexOf(f) < 0 && d.domain.toLowerCase().indexOf(f) < 0) continue;
+			html += '<tr><td>' + esc(d.time) + '</td><td>' + esc(d.client) +
+				(d.name ? ' (' + esc(d.name) + ')' : '') + '</td><td>' + esc(d.type) +
+				'</td><td>' + esc(d.domain) + '</td></tr>';
+			n++;
+			if (n >= 1000) break;
+		}
+		tb.innerHTML = html || '<tr><td colspan="4" style="color:#888;">（无匹配记录）</td></tr>';
+	}
+	function paint(r){
+		var cb = document.getElementById('dnslog_en');
+		var st = document.getElementById('dnslog_state');
+		if (cb) cb.checked = !!r.enabled;
+		if (st) {
+			if (r.enabled) {
+				st.innerHTML = '<span style="color:#2e7d32;">● 正在抓取</span> | ' +
+					((r.lines && r.lines.length) || 0) + ' 条 | 剩余 ' + fmtRemain(r.remain) + '（到点自动关闭）';
+			} else {
+				st.innerHTML = (r.auto_stopped ? '<span style="color:#c62828;">● 已到期自动关闭</span>' : '● 未抓取');
+			}
+		}
+		data = r.lines || [];
+		render();
+	}
+	function load(){
+		var x = new XMLHttpRequest();
+		x.open('GET', base + (base.indexOf('?') >= 0 ? '&' : '?') + '_=' + Date.now(), true);
+		x.onreadystatechange = function(){
+			if (x.readyState === 4 && x.status === 200) {
+				try { paint(JSON.parse(x.responseText)); } catch(e) {}
+			}
+		};
+		x.send();
+	}
+	function toggle(on){
+		var mins = (document.getElementById('dnslog_min') || {}).value || '5';
+		var x = new XMLHttpRequest();
+		x.open('POST', base, true);
+		x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+		x.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+		x.onreadystatechange = function(){ if (x.readyState === 4) load(); };
+		x.send('enabled=' + (on ? '1' : '0') + '&minutes=' + encodeURIComponent(mins));
+	}
+	var cb = document.getElementById('dnslog_en');
+	if (cb) cb.onchange = function(){ toggle(this.checked); };
+	var rb = document.getElementById('dnslog_refresh');
+	if (rb) rb.onclick = load;
+	var fi = document.getElementById('dnslog_filter');
+	if (fi) fi.oninput = render;
+	load();
+	setInterval(load, 3000);
+})();
+</script>
+
+<%+footer%>
