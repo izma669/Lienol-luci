@@ -37,6 +37,7 @@ function index()
 	entry({"admin", "status", "realtime", "ipspeed_status"}, call("action_ipspeed")).leaf = true
 	entry({"admin", "status", "realtime", "ipspeed_detail"}, call("action_ipspeed_detail")).leaf = true
 	entry({"admin", "status", "realtime", "geo_update"}, call("action_geo_update")).leaf = true
+	entry({"admin", "status", "realtime", "geo_names"}, call("action_geo_names")).leaf = true
 
 	entry({"admin", "status", "realtime", "dnslog"}, template("admin_status/dnslog"), _("DNS 查询"), 6).leaf = true
 	entry({"admin", "status", "realtime", "dnslog_status"}, call("action_dnslog")).leaf = true
@@ -1006,6 +1007,37 @@ function geo_lookup(ip)
 	return data
 end
 
+local GEO_NAMES_FILE = "/etc/geoip_names.conf"
+local GEO_NAMES_CACHE = nil
+
+function geo_translate_enabled()
+	local uci = require("luci.model.uci").cursor()
+	local v = uci:get("geoip", "@geoip[0]", "translate")
+	if v == nil then return true end
+	return v == "1"
+end
+
+function geo_custom_names()
+	local fs = require "nixio.fs"
+	local st = fs.stat(GEO_NAMES_FILE)
+	local mt = (st and st.mtime) or 0
+	if GEO_NAMES_CACHE and GEO_NAMES_CACHE.mtime == mt then
+		return GEO_NAMES_CACHE.map
+	end
+	local map = {}
+	if fs.access(GEO_NAMES_FILE) then
+		local data = fs.readfile(GEO_NAMES_FILE) or ""
+		for line in data:gmatch("[^\r\n]+") do
+			if not line:match("^%s*#") and line:match("%S") then
+				local k, v = line:match("^%s*(.-)%s*=%s*(.-)%s*$")
+				if k and v and k ~= "" and v ~= "" then map[k] = v end
+			end
+		end
+	end
+	GEO_NAMES_CACHE = { mtime = mt, map = map }
+	return map
+end
+
 function geo_display(ip)
 	if not geo_enabled() then return "" end
 	local db = geo_db_path()
@@ -1047,10 +1079,16 @@ function geo_display(ip)
 	elseif f1 == "Reserved" then
 		out = "保留地址"
 	elseif f1 and f1 ~= "0" then
-		local cname = GEO_COUNTRY[f1] or GEO_COUNTRY[(f5 or ""):upper()] or f1
-		local city = ""
-		if f3 and f3 ~= "0" and f3 ~= "" then
-			city = GEO_CITY[f3] or f3
+		local tr = geo_translate_enabled()
+		local custom = tr and geo_custom_names() or {}
+		local cname, city = f1, ""
+		if tr then
+			cname = custom[f1] or GEO_COUNTRY[f1] or GEO_COUNTRY[(f5 or ""):upper()] or f1
+			if f3 and f3 ~= "0" and f3 ~= "" then
+				city = custom[f3] or GEO_CITY[f3] or f3
+			end
+		else
+			if f3 and f3 ~= "0" and f3 ~= "" then city = f3 end
 		end
 		out = cname
 		if city ~= "" then out = out .. " " .. city end
@@ -1126,4 +1164,32 @@ function geo_db_path()
 		if fs.access(c) then return c end
 	end
 	return "/mnt/mmcblk0p1/geo/ip2region_v4.xdb"
+end
+
+function action_geo_names()
+	local fs = require "nixio.fs"
+	local uci = require("luci.model.uci").cursor()
+	if luci.http.getenv("REQUEST_METHOD") == "POST" then
+		local tr = luci.http.formvalue("translate")
+		if tr ~= nil then
+			uci:set("geoip", "@geoip[0]", "translate", (tr == "1") and "1" or "0")
+			uci:commit("geoip")
+		end
+		local names = luci.http.formvalue("names")
+		if names ~= nil then
+			if #names > 65536 then names = names:sub(1, 65536) end
+			fs.writefile(GEO_NAMES_FILE, names)
+		end
+		GEO_NAMES_CACHE = nil
+		geo_cache_reset()
+		luci.http.prepare_content("application/json")
+		luci.http.write_json({ ok = true })
+		return
+	end
+	local tr = uci:get("geoip", "@geoip[0]", "translate")
+	if tr == nil then tr = "1" end
+	local names = ""
+	if fs.access(GEO_NAMES_FILE) then names = fs.readfile(GEO_NAMES_FILE) or "" end
+	luci.http.prepare_content("application/json")
+	luci.http.write_json({ translate = tr, names = names })
 end

@@ -1,0 +1,4 @@
+config geoip 'geoip'
+	option enabled '1'
+	option translate '1'
+	option db_path ''

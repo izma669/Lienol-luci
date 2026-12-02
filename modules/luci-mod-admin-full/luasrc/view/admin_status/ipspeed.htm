@@ -8,6 +8,7 @@
 	<span style="margin-left:auto;font-size:12px;font-weight:normal;display:flex;align-items:center;gap:10px;">
 		<label style="white-space:nowrap;"><input type="checkbox" id="geo_en" /> 显示IP归属地</label>
 		<button type="button" class="cbi-button" id="geo_path_btn" style="font-size:12px;padding:2px 8px;white-space:nowrap;">数据库存放路径</button>
+		<button type="button" class="cbi-button" id="geo_names_btn" style="font-size:12px;padding:2px 8px;white-space:nowrap;">地名翻译</button>
 		<button type="button" class="cbi-button" id="geo_upd_btn" style="font-size:12px;padding:2px 8px;white-space:nowrap;">更新数据库</button>
 		<span id="geo_upd_msg" style="color:#888;white-space:nowrap;"></span>
 	</span>
@@ -67,6 +68,21 @@
 		<div style="margin-top:12px;text-align:right;">
 			<button type="button" class="cbi-button" id="geo_path_cancel">取消</button>
 			<button type="button" class="cbi-button cbi-button-apply" id="geo_path_save">保存</button>
+		</div>
+	</div>
+</div>
+
+<div id="geo_names_modal" style="display:none;position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.55);z-index:99999;align-items:center;justify-content:center;">
+	<div style="background:#fff;border-radius:6px;width:90%;max-width:640px;padding:16px;">
+		<div style="font-weight:bold;margin-bottom:10px;">地名翻译</div>
+		<label style="display:block;margin-bottom:8px;"><input type="checkbox" id="geo_names_tr" /> 启用外国地名翻译</label>
+		<div style="font-size:12px;color:#888;margin-bottom:8px;">
+			关闭后外国地址直接显示数据库原文（通常是英文）；开启后按下面“原文=译名”逐行覆盖内置翻译。
+		</div>
+		<textarea id="geo_names_input" style="width:100%;height:220px;font-family:monospace;box-sizing:border-box;" placeholder="United States=美国&#10;Los Angeles=洛杉矶"></textarea>
+		<div style="margin-top:12px;text-align:right;">
+			<button type="button" class="cbi-button" id="geo_names_cancel">取消</button>
+			<button type="button" class="cbi-button cbi-button-apply" id="geo_names_save">保存</button>
 		</div>
 	</div>
 </div>
@@ -298,6 +314,46 @@
 			refresh();
 		};
 		x.send('path=' + encodeURIComponent(v));
+	};
+	var nb = document.getElementById('geo_names_btn');
+	if (nb) nb.onclick = function(){
+		var x = new XMLHttpRequest();
+		x.open('GET', '<%=url("admin/status/realtime/geo_names")%>?_=' + Date.now(), true);
+		x.onreadystatechange = function(){
+			if (x.readyState !== 4 || x.status !== 200) return;
+			try {
+				var r = JSON.parse(x.responseText);
+				var tr = document.getElementById('geo_names_tr');
+				var ta = document.getElementById('geo_names_input');
+				if (tr) tr.checked = (r.translate !== '0');
+				if (ta) ta.value = r.names || '';
+				var modal = document.getElementById('geo_names_modal');
+				if (modal) modal.style.display = 'flex';
+			} catch(e) {}
+		};
+		x.send();
+	};
+	var nc = document.getElementById('geo_names_cancel');
+	if (nc) nc.onclick = function(){
+		var modal = document.getElementById('geo_names_modal');
+		if (modal) modal.style.display = 'none';
+	};
+	var ns = document.getElementById('geo_names_save');
+	if (ns) ns.onclick = function(){
+		var tr = document.getElementById('geo_names_tr');
+		var ta = document.getElementById('geo_names_input');
+		var x = new XMLHttpRequest();
+		x.open('POST', '<%=url("admin/status/realtime/geo_names")%>', true);
+		x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+		x.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+		x.onreadystatechange = function(){
+			if (x.readyState !== 4) return;
+			var modal = document.getElementById('geo_names_modal');
+			if (modal) modal.style.display = 'none';
+			refresh();
+		};
+		x.send('translate=' + (tr && tr.checked ? '1' : '0') +
+			'&names=' + encodeURIComponent(ta ? ta.value : ''));
 	};
 	geoInfo();
 	refresh();
