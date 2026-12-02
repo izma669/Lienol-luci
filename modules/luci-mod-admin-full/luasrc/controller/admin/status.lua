@@ -1166,6 +1166,28 @@ function geo_db_path()
 	return "/mnt/mmcblk0p1/geo/ip2region_v4.xdb"
 end
 
+function geo_translation_entries()
+	local custom = geo_custom_names()
+	local out, seen = {}, {}
+	for k, v in pairs(GEO_COUNTRY) do
+		out[#out + 1] = { k = k, v = custom[k] or v, d = v, t = "country" }
+		seen[k] = true
+	end
+	for k, v in pairs(GEO_CITY) do
+		if not seen[k] then
+			out[#out + 1] = { k = k, v = custom[k] or v, d = v, t = "city" }
+			seen[k] = true
+		end
+	end
+	for k, v in pairs(custom) do
+		if not seen[k] then
+			out[#out + 1] = { k = k, v = v, d = "", t = "custom" }
+		end
+	end
+	table.sort(out, function(a, b) return a.k < b.k end)
+	return out
+end
+
 function action_geo_names()
 	local fs = require "nixio.fs"
 	local uci = require("luci.model.uci").cursor()
@@ -1191,5 +1213,5 @@ function action_geo_names()
 	local names = ""
 	if fs.access(GEO_NAMES_FILE) then names = fs.readfile(GEO_NAMES_FILE) or "" end
 	luci.http.prepare_content("application/json")
-	luci.http.write_json({ translate = tr, names = names })
+	luci.http.write_json({ translate = tr, names = names, entries = geo_translation_entries() })
 end

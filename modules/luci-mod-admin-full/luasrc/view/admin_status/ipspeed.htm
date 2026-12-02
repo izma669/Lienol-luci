@@ -77,9 +77,15 @@
 		<div style="font-weight:bold;margin-bottom:10px;">地名翻译</div>
 		<label style="display:block;margin-bottom:8px;"><input type="checkbox" id="geo_names_tr" /> 启用外国地名翻译</label>
 		<div style="font-size:12px;color:#888;margin-bottom:8px;">
-			关闭后外国地址直接显示数据库原文（通常是英文）；开启后按下面“原文=译名”逐行覆盖内置翻译。
+			下面是内置词条，可直接修改译名；只保存你改过的条目。关闭总开关则全部显示数据库原文。
 		</div>
-		<textarea id="geo_names_input" style="width:100%;height:220px;font-family:monospace;box-sizing:border-box;" placeholder="United States=美国&#10;Los Angeles=洛杉矶"></textarea>
+		<input type="text" id="geo_names_filter" placeholder="搜索地名…" style="width:100%;margin-bottom:6px;box-sizing:border-box;" />
+		<div id="geo_names_list" style="max-height:320px;overflow:auto;border:1px solid #eee;border-radius:4px;"></div>
+		<div style="display:flex;gap:6px;margin-top:8px;">
+			<input type="text" id="geo_new_src" placeholder="新增原文，如 United States" style="flex:1;box-sizing:border-box;" />
+			<input type="text" id="geo_new_dst" placeholder="译名，如 美国" style="flex:1;box-sizing:border-box;" />
+			<button type="button" class="cbi-button" id="geo_add_btn">添加</button>
+		</div>
 		<div style="margin-top:12px;text-align:right;">
 			<button type="button" class="cbi-button" id="geo_names_cancel">取消</button>
 			<button type="button" class="cbi-button cbi-button-apply" id="geo_names_save">保存</button>
@@ -315,6 +321,35 @@
 		};
 		x.send('path=' + encodeURIComponent(v));
 	};
+	var geoEntries = [];
+	function geoEsc(s){
+		return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+	}
+	function geoRender(filter){
+		var box = document.getElementById('geo_names_list');
+		if (!box) return;
+		filter = (filter || '').toLowerCase();
+		var html = '';
+		for (var i = 0; i < geoEntries.length; i++) {
+			var e = geoEntries[i];
+			if (filter && String(e.k).toLowerCase().indexOf(filter) < 0) continue;
+			html += '<div style="display:flex;gap:8px;align-items:center;padding:3px 6px;border-bottom:1px solid #f2f2f2;">' +
+				'<span style="flex:1;word-break:break-all;color:#555;">' + geoEsc(e.k) + '</span>' +
+				'<input type="text" class="geo-dst" data-i="' + i + '" value="' + geoEsc(e.v) + '" style="flex:1;" />' +
+				'</div>';
+		}
+		box.innerHTML = html || '<div style="padding:10px;color:#999;">没有匹配的词条</div>';
+	}
+	var nl = document.getElementById('geo_names_list');
+	if (nl) nl.addEventListener('input', function(ev){
+		var t = ev.target;
+		if (t && t.className === 'geo-dst') {
+			var i = parseInt(t.getAttribute('data-i'), 10);
+			if (!isNaN(i) && geoEntries[i]) geoEntries[i].v = t.value;
+		}
+	});
+	var nf = document.getElementById('geo_names_filter');
+	if (nf) nf.oninput = function(){ geoRender(this.value); };
 	var nb = document.getElementById('geo_names_btn');
 	if (nb) nb.onclick = function(){
 		var x = new XMLHttpRequest();
@@ -324,14 +359,27 @@
 			try {
 				var r = JSON.parse(x.responseText);
 				var tr = document.getElementById('geo_names_tr');
-				var ta = document.getElementById('geo_names_input');
 				if (tr) tr.checked = (r.translate !== '0');
-				if (ta) ta.value = r.names || '';
+				geoEntries = r.entries || [];
+				var fi = document.getElementById('geo_names_filter');
+				if (fi) fi.value = '';
+				geoRender('');
 				var modal = document.getElementById('geo_names_modal');
 				if (modal) modal.style.display = 'flex';
 			} catch(e) {}
 		};
 		x.send();
+	};
+	var na = document.getElementById('geo_add_btn');
+	if (na) na.onclick = function(){
+		var s = (document.getElementById('geo_new_src') || {}).value || '';
+		var d = (document.getElementById('geo_new_dst') || {}).value || '';
+		s = s.replace(/^\s+|\s+$/g,''); d = d.replace(/^\s+|\s+$/g,'');
+		if (!s || !d) { alert('请填写原文和译名'); return; }
+		geoEntries.push({ k: s, v: d, d: '', t: 'custom' });
+		document.getElementById('geo_new_src').value = '';
+		document.getElementById('geo_new_dst').value = '';
+		geoRender((document.getElementById('geo_names_filter') || {}).value || '');
 	};
 	var nc = document.getElementById('geo_names_cancel');
 	if (nc) nc.onclick = function(){
@@ -341,7 +389,12 @@
 	var ns = document.getElementById('geo_names_save');
 	if (ns) ns.onclick = function(){
 		var tr = document.getElementById('geo_names_tr');
-		var ta = document.getElementById('geo_names_input');
+		var lines = [];
+		for (var i = 0; i < geoEntries.length; i++) {
+			var e = geoEntries[i];
+			var v = (e.v == null) ? '' : String(e.v);
+			if (v !== '' && v !== e.d) lines.push(e.k + '=' + v);
+		}
 		var x = new XMLHttpRequest();
 		x.open('POST', '<%=url("admin/status/realtime/geo_names")%>', true);
 		x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
@@ -353,7 +406,7 @@
 			refresh();
 		};
 		x.send('translate=' + (tr && tr.checked ? '1' : '0') +
-			'&names=' + encodeURIComponent(ta ? ta.value : ''));
+			'&names=' + encodeURIComponent(lines.join('\n')));
 	};
 	geoInfo();
 	refresh();
