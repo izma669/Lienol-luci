@@ -295,14 +295,14 @@ end
 function action_ipspeed_detail()
 	local ip = luci.http.formvalue("ip") or ""
 	local out = {}
-	if ip:match("^%d+%.%d+%.%d+%.%d+$") then
+	if ip:match("^%d+%.%d+%.%d+%.%d+$") or (ip:find(":") and ip:match("^[%x:]+$")) then
 		local pat = "src=" .. ip:gsub("%.", "%.") .. "%s"
 		local pat2 = "dst=" .. ip:gsub("%.", "%.") .. "%s"
 		local f = io.open("/proc/net/nf_conntrack", "r")
 		if f then
 			for line in f:lines() do
-				if line:match("^ipv4") and (line:find(pat) or line:find(pat2)) then
-					local proto = line:match("^ipv4%s+%d+%s+(%w+)") or "?"
+				if (line:match("^ipv4") or line:match("^ipv6")) and (line:find(pat) or line:find(pat2)) then
+					local proto = line:match("^ipv[46]%s+%d+%s+(%w+)") or "?"
 					local state = line:match("%s([A-Z][A-Z_]+)%s+src=") or ""
 					if line:find("%[UNREPLIED%]") then state = "UNREPLIED" end
 					local srcs, dsts, sports, dports, bts = {}, {}, {}, {}, {}
@@ -321,26 +321,35 @@ function action_ipspeed_detail()
 					end
 					local a, b = srcs[1], dsts[1]
 					local b1, b2 = bts[1] or 0, bts[2] or 0
-					local remote, rip, up, down
+					local remote, rip, rport, up, down
 					if a == ip then
 						remote = (b or "?") .. ":" .. (dports[1] or "?")
 						rip = b
+						rport = dports[1]
 						up, down = b1, b2
 					elseif b == ip then
 						remote = (a or "?") .. ":" .. (sports[1] or "?")
 						rip = a
+						rport = sports[1]
 						up, down = b2, b1
 					else
 						remote = nil
 					end
+					if remote and rip and rip:find(":") then
+						remote = "[" .. rip .. "]:" .. (rport or "?")
+					end
 					if remote then
 						out[#out + 1] = {
 							remote = remote,
+							rip = rip,
+							rport = rport,
+							service = (rport and speed_port_name(rport)) or "",
 							proto = proto,
 							state = state,
+							state_cn = speed_state_name(state),
 							up = up,
 							down = down,
-							loc = (rip and geo_display(rip)) or ""
+							loc = (rip and (rip:find(":") and "IPv6" or geo_display(rip))) or ""
 						}
 					end
 				end
@@ -399,7 +408,18 @@ function action_ipspeed()
 		if ok2 then net = n end
 	end
 
+	local function is_real_v6(a)
+		if not a:find(":") then return true end
+		if a == "::1" then return false end
+		if a:match("^[fF][eE]80:") then return false end
+		if a:match("^[fF][fF]") then return false end
+		return true
+	end
+
 	local function is_lan(a)
+		if a:find(":") then
+			return a:match("^[fF][cCdD]") ~= nil or a:match("^[fF][eE]80:") ~= nil or a == "::1"
+		end
 		if net and net.contains then
 			local ok3, x = pcall(function() return net:contains(ipmod.IPv4(a)) end)
 			if ok3 then return x end
@@ -413,8 +433,8 @@ function action_ipspeed()
 	local f = io.open("/proc/net/nf_conntrack", "r")
 	if f then
 		for line in f:lines() do
-			if line:match("^ipv4 ") then
-				local proto = line:match("^ipv4%s+%d+%s+(%w+)") or ""
+			if line:match("^ipv4 ") or line:match("^ipv6 ") then
+				local proto = line:match("^ipv[46]%s+%d+%s+(%w+)") or ""
 				local srcs, dsts, bts, pks = {}, {}, {}, {}
 				for k, v in line:gmatch("(%w+)=(%S+)") do
 					if k == "src" then
@@ -447,9 +467,9 @@ function action_ipspeed()
 							udpn[ipx] = (udpn[ipx] or 0) + 1
 						end
 					end
-					if is_lan(a) then
+					if is_lan(a) and is_real_v6(a) then
 						add(a, b1, b2, p1, p2)
-					elseif is_lan(b) then
+					elseif is_lan(b) and is_real_v6(b) then
 						add(b, b2, b1, p2, p1)
 					end
 				end
@@ -480,6 +500,11 @@ function action_ipspeed()
 	if fs.access(knownf) then
 		local k = jsonc.parse(fs.readfile(knownf) or "")
 		if type(k) == "table" then known = k end
+	end
+	for ipx in pairs(known) do
+		if ipx:find(":") and (ipx:match("^[fF][eE]80:") or ipx:match("^[fF][fF]") or ipx == "::1") then
+			known[ipx] = nil
+		end
 	end
 
 	local hosts = {}
@@ -1009,6 +1034,82 @@ end
 
 local GEO_NAMES_FILE = "/etc/geoip_names.conf"
 local GEO_NAMES_CACHE = nil
+local SPEED_NAMES_FILE = "/etc/ipspeed_names.conf"
+local SPEED_NAMES_CACHE = nil
+
+local PORT_NAMES = {
+	["80"] = "HTTP", ["443"] = "HTTPS", ["53"] = "DNS", ["22"] = "SSH",
+	["5228"] = "Google Play", ["5229"] = "Google Play", ["5230"] = "Google Play",
+	["3074"] = "Xbox Live", ["3075"] = "Xbox Live", ["88"] = "Kerberos",
+	["3478"] = "STUN", ["3479"] = "STUN", ["3480"] = "STUN",
+	["27015"] = "Steam", ["27036"] = "Steam", ["27037"] = "Steam",
+	["3724"] = "暴雪", ["1119"] = "暴雪", ["6112"] = "暴雪", ["4000"] = "暴雪",
+	["500"] = "IPSec", ["4500"] = "IPSec NAT-T", ["1194"] = "OpenVPN",
+	["1701"] = "L2TP", ["8200"] = "DLNA", ["8203"] = "DLNA",
+	["19302"] = "Google Meet", ["5222"] = "XMPP", ["1900"] = "SSDP",
+}
+
+-- /etc/ipspeed_names.conf 格式：
+--   [states]
+--   TIME_WAIT=等待关闭
+--   [ports]
+--   443=HTTPS
+local function speed_names_load()
+	local fs = require "nixio.fs"
+	local st = fs.stat(SPEED_NAMES_FILE)
+	local mt = (st and st.mtime) or 0
+	if SPEED_NAMES_CACHE and SPEED_NAMES_CACHE.mtime == mt then
+		return SPEED_NAMES_CACHE.data
+	end
+	local data = { states = {}, ports = {} }
+	if fs.access(SPEED_NAMES_FILE) then
+		local text = fs.readfile(SPEED_NAMES_FILE) or ""
+		local sec = "states"
+		for line in text:gmatch("[^\r\n]+") do
+			local s = line:match("^%s*%[([^%]]+)%]")
+			if s then
+				sec = s
+			elseif not line:match("^%s*#") and line:match("%S") then
+				local k, v = line:match("^%s*(.-)%s*=%s*(.-)%s*$")
+				if k and v and k ~= "" and v ~= "" and data[sec] then
+					data[sec][k] = v
+				end
+			end
+		end
+	end
+	SPEED_NAMES_CACHE = { mtime = mt, data = data }
+	return data
+end
+
+function speed_state_name(s)
+	if not s or s == "" then return "" end
+	local d = speed_names_load()
+	return d.states[s] or ""
+end
+
+function speed_port_name(p)
+	if not p or p == "" then return "" end
+	local d = speed_names_load()
+	return d.ports[p] or PORT_NAMES[p] or ""
+end
+
+local function speed_names_section_text(sec)
+	local fs = require "nixio.fs"
+	local out = {}
+	if fs.access(SPEED_NAMES_FILE) then
+		local text = fs.readfile(SPEED_NAMES_FILE) or ""
+		local cur = "states"
+		for line in text:gmatch("[^\r\n]+") do
+			local s = line:match("^%s*%[([^%]]+)%]")
+			if s then
+				cur = s
+			elseif cur == sec and line:match("%S") and not line:match("^%s*#") then
+				out[#out + 1] = line
+			end
+		end
+	end
+	return table.concat(out, "\n")
+end
 
 function geo_translate_enabled()
 	local uci = require("luci.model.uci").cursor()
@@ -1202,7 +1303,22 @@ function action_geo_names()
 			if #names > 65536 then names = names:sub(1, 65536) end
 			fs.writefile(GEO_NAMES_FILE, names)
 		end
+		local states = luci.http.formvalue("states")
+		local ports = luci.http.formvalue("ports")
+		if states ~= nil or ports ~= nil then
+			if states and #states > 32768 then states = states:sub(1, 32768) end
+			if ports and #ports > 32768 then ports = ports:sub(1, 32768) end
+			local buf = {}
+			buf[#buf + 1] = "# generated by luci ip speed page"
+			buf[#buf + 1] = "[states]"
+			buf[#buf + 1] = states or ""
+			buf[#buf + 1] = ""
+			buf[#buf + 1] = "[ports]"
+			buf[#buf + 1] = ports or ""
+			fs.writefile(SPEED_NAMES_FILE, table.concat(buf, "\n") .. "\n")
+		end
 		GEO_NAMES_CACHE = nil
+		SPEED_NAMES_CACHE = nil
 		geo_cache_reset()
 		luci.http.prepare_content("application/json")
 		luci.http.write_json({ ok = true })
@@ -1212,6 +1328,15 @@ function action_geo_names()
 	if tr == nil then tr = "1" end
 	local names = ""
 	if fs.access(GEO_NAMES_FILE) then names = fs.readfile(GEO_NAMES_FILE) or "" end
+	local res = {
+		translate = tr,
+		names = names,
+		states = speed_names_section_text("states"),
+		ports = speed_names_section_text("ports"),
+	}
+	if luci.http.formvalue("only") ~= "1" then
+		res.entries = geo_translation_entries()
+	end
 	luci.http.prepare_content("application/json")
-	luci.http.write_json({ translate = tr, names = names, entries = geo_translation_entries() })
+	luci.http.write_json(res)
 end
