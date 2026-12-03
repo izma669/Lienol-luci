@@ -16,6 +16,8 @@ start_service() {
     config_get      friendly_name main friendly_name "OpenWrt-Speaker"
     config_get      interface     main interface     "br-lan"
     config_get      port          main port          "49152"
+    config_get      audiosink     main audiosink     "alsasink"
+    config_get      audiodevice   main audiodevice   "in_gmrender"
 
 
     procd_open_instance
@@ -25,6 +27,8 @@ start_service() {
     procd_append_param command -f "$friendly_name"
     procd_append_param command -I "$interface"
     procd_append_param command -p "$port"
+    procd_append_param command "--gstout-audiosink=$audiosink"
+    procd_append_param command "--gstout-audiodevice=$audiodevice"
 
     # 纯 UPnP 模式，无需 --logfile
 
