@@ -38,14 +38,16 @@
 </fieldset>
 
 <div id="ipd_modal" style="display:none;position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.55);z-index:99999;align-items:center;justify-content:center;">
-	<div style="background:#fff;border-radius:6px;width:92%;max-width:900px;max-height:82vh;overflow:auto;padding:14px;">
-		<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+	<div style="background:#fff;border-radius:6px;width:98%;max-width:1800px;max-height:94vh;display:flex;flex-direction:column;padding:14px;box-sizing:border-box;">
+		<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex:0 0 auto;">
 			<b id="ipd_title">连接详情</b>
 			<button type="button" class="cbi-button" onclick="ipdClose()">关闭</button>
 		</div>
+		<div style="flex:1 1 auto;overflow:auto;">
 		<table class="cbi-section-table" style="width:100%;">
-			<thead>
+			<thead style="position:sticky;top:0;background:#fff;z-index:1;">
 				<tr>
+					<th style="text-align:left;">方向</th>
 					<th style="text-align:left;">远端地址</th>
 					<th style="text-align:left;">端口</th>
 					<th style="text-align:left;">协议</th>
@@ -56,10 +58,10 @@
 				</tr>
 			</thead>
 			<tbody id="ipd_body">
-				<tr><td colspan="7" style="color:#888;">加载中…</td></tr>
+				<tr><td colspan="8" style="color:#888;">加载中…</td></tr>
 			</tbody>
 		</table>
-	</div>
+		</div>
 </div>
 
 <div id="geo_path_modal" style="display:none;position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.55);z-index:99999;align-items:center;justify-content:center;">
@@ -286,7 +288,7 @@
 			try { r = JSON.parse(x.responseText); } catch(e) { return; }
 			var rows = r.conns || [];
 			if (!rows.length) {
-				body.innerHTML = '<tr><td colspan="6" style="color:#888;">没有活动连接</td></tr>';
+				body.innerHTML = '<tr><td colspan="8" style="color:#888;">没有活动连接</td></tr>';
 				return;
 			}
 			var html = '';
@@ -298,7 +300,10 @@
 				} else {
 					pdisp = portName(c.rport, c.service);
 				}
-				html += '<tr><td>' + (c.rip || c.remote) + '</td><td>' + pdisp + '</td><td>' + c.proto + '</td><td>' +
+				var dlabel = c.dir === 'in' ? '入站 ← 源' : (c.dir === 'out' ? '出站 → 目的' : '-');
+				var dcolor = c.dir === 'in' ? '#080' : (c.dir === 'out' ? '#06c' : '#999');
+				html += '<tr><td style="white-space:nowrap;color:' + dcolor + ';">' + dlabel + '</td>' +
+					'<td>' + (c.rip || c.remote) + '</td><td>' + pdisp + '</td><td>' + c.proto + '</td><td>' +
 					stateName(c.state, c.state_cn) + '</td><td style="text-align:right;">' + fmtBytes(c.up) +
 					'</td><td style="text-align:right;">' + fmtBytes(c.down) +
 					'</td><td>' + (c.loc || '-') + '</td></tr>';

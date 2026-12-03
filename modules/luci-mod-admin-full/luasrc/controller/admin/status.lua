@@ -334,17 +334,19 @@ function action_ipspeed_detail()
 					end
 					local a, b = srcs[1], dsts[1]
 					local b1, b2 = bts[1] or 0, bts[2] or 0
-					local remote, rip, rport, up, down
+					local remote, rip, rport, up, down, dir, role
 					if ips[a] then
 						remote = (b or "?") .. ":" .. (dports[1] or "?")
 						rip = b
 						rport = dports[1]
 						up, down = b1, b2
+						dir, role = "out", "目的"
 					elseif ips[b] then
 						remote = (a or "?") .. ":" .. (sports[1] or "?")
 						rip = a
 						rport = sports[1]
 						up, down = b2, b1
+						dir, role = "in", "源"
 					else
 						remote = nil
 					end
@@ -374,6 +376,8 @@ function action_ipspeed_detail()
 							state_cn = speed_state_name(state),
 							up = up,
 							down = down,
+							dir = dir,
+							role = role,
 							loc = (rip and (rip:find(":") and "IPv6" or geo_display(rip))) or ""
 						}
 					end
@@ -384,7 +388,7 @@ function action_ipspeed_detail()
 	end
 	table.sort(out, function(x, y) return (x.up + x.down) > (y.up + y.down) end)
 	local res = {}
-	for i = 1, math.min(#out, 300) do res[i] = out[i] end
+	for i = 1, math.min(#out, 2000) do res[i] = out[i] end
 	geo_cache_save()
 	luci.http.prepare_content("application/json")
 	luci.http.write_json({ ip = ip, conns = res })
