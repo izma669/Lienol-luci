@@ -18,7 +18,10 @@
 	<table class="cbi-section-table" style="width:100%;">
 		<thead>
 			<tr>
-				<th style="text-align:left;cursor:pointer;" onclick="ipSortBy('ip')">IP 地址 <span id="ip_sort_ip"></span></th>
+				<th style="text-align:left;cursor:pointer;" onclick="ipSortBy('ip')">IPv4 <span id="ip_sort_ip"></span></th>
+				<th style="text-align:left;">IPv6</th>
+				<th style="text-align:left;">MAC</th>
+				<th style="text-align:left;">主机名</th>
 				<th style="text-align:right;cursor:pointer;" onclick="ipSortBy('conns')">连接数(TCP/UDP) <span id="ip_sort_conns"></span></th>
 				<th style="text-align:right;cursor:pointer;" onclick="ipSortBy('down')">下行 <span id="ip_sort_down"></span></th>
 				<th style="text-align:right;cursor:pointer;" onclick="ipSortBy('up')">上行 <span id="ip_sort_up"></span></th>
@@ -216,14 +219,14 @@
 		var tb = document.getElementById('ipspeed_body');
 		if (!tb) return;
 		if (!hosts.length) {
-			tb.innerHTML = '<tr><td colspan="5" style="color:#888;">暂无数据</td></tr>';
+			tb.innerHTML = '<tr><td colspan="8" style="color:#888;">暂无数据</td></tr>';
 			return;
 		}
 		var html = '';
 		for (var i = 0; i < hosts.length; i++) {
 			var h = hosts[i];
-			var name = (h.name && h.name !== '') ? ' <span style="margin-left:10px;">(' + h.name + ')</span>' : '';
-			var mac = (h.mac && h.mac !== '') ? ' <span style="color:#aaa;font-size:12px;margin-left:10px;">' + h.mac + '</span>' : '';
+			var ip4 = h.ipv4 || ((h.ip && h.ip.indexOf(':') < 0) ? h.ip : '');
+			var ip6 = h.ipv6 || ((h.ip && h.ip.indexOf(':') >= 0) ? h.ip : '');
 			var style = h.idle ? ' style="color:#999;"' : '';
 			var down = h.idle ? '—' : fmt(h.down);
 			var up = h.idle ? '—' : fmt(h.up);
@@ -231,9 +234,12 @@
 			var ct = (typeof h.tcp === 'number') ? h.tcp : 0;
 			var cu = (typeof h.udp === 'number') ? h.udp : 0;
 			var pps = h.idle ? '—' : ((h.pps || 0) + ' pps');
-			var link = '<a href="#" onclick="ipdShow(\'' + h.ip + '\');return false;" style="text-decoration:none;">' +
+			var link = '<a href="#" onclick=\'ipdShow(' + JSON.stringify(ip4) + ',' + JSON.stringify(ip6) + ');return false;\' style="text-decoration:none;">' +
 				cn + ' (' + ct + '/' + cu + ')</a>';
-			html += '<tr' + style + '><td>' + fmt6(h.ip) + mac + name + '</td>' +
+			html += '<tr' + style + '><td>' + ip4 + '</td>' +
+				'<td>' + fmt6(ip6) + '</td>' +
+				'<td style="color:#888;">' + (h.mac || '') + '</td>' +
+				'<td>' + (h.name || '') + '</td>' +
 				'<td style="text-align:right;">' + link + '</td>' +
 				'<td style="text-align:right;">' + down + '</td>' +
 				'<td style="text-align:right;">' + up + '</td>' +
@@ -263,16 +269,17 @@
 	window.ipdClose = function(){
 		document.getElementById('ipd_modal').style.display = 'none';
 	};
-	window.ipdShow = function(ip){
+	window.ipdShow = function(ip, ip6){
 		var modal = document.getElementById('ipd_modal');
 		var title = document.getElementById('ipd_title');
 		var body = document.getElementById('ipd_body');
 		if (!modal) return;
 		modal.style.display = 'flex';
-		if (title) title.textContent = fmt6(ip) + ' 的连接';
+		var label = [ip, ip6].filter(function(x){ return x; }).map(fmt6).join(' / ');
+		if (title) title.textContent = label + ' 的连接';
 		if (body) body.innerHTML = '<tr><td colspan="7" style="color:#888;">加载中…</td></tr>';
 		var x = new XMLHttpRequest();
-		x.open('GET', '<%=url("admin/status/realtime/ipspeed_detail")%>?ip=' + encodeURIComponent(ip) + '&_=' + Date.now(), true);
+		x.open('GET', '<%=url("admin/status/realtime/ipspeed_detail")%>?ip=' + encodeURIComponent(ip || '') + '&ip6=' + encodeURIComponent(ip6 || '') + '&_=' + Date.now(), true);
 		x.onreadystatechange = function(){
 			if (x.readyState !== 4 || x.status !== 200) return;
 			var r;

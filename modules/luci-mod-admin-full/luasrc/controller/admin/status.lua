@@ -294,14 +294,23 @@ end
 
 function action_ipspeed_detail()
 	local ip = luci.http.formvalue("ip") or ""
+	local ip6 = luci.http.formvalue("ip6") or ""
 	local out = {}
-	if ip:match("^%d+%.%d+%.%d+%.%d+$") or (ip:find(":") and ip:match("^[%x:]+$")) then
-		local pat = "src=" .. ip:gsub("%.", "%.") .. "%s"
-		local pat2 = "dst=" .. ip:gsub("%.", "%.") .. "%s"
+	local ips = {}
+	for _, x in ipairs({ ip, ip6 }) do
+		if x:match("^%d+%.%d+%.%d+%.%d+$") or (x:find(":") and x:match("^[%x:]+$")) then
+			ips[x] = true
+		end
+	end
+	if next(ips) then
 		local f = io.open("/proc/net/nf_conntrack", "r")
 		if f then
 			for line in f:lines() do
-				if (line:match("^ipv4") or line:match("^ipv6")) and (line:find(pat) or line:find(pat2)) then
+				local hit = false
+				for x in pairs(ips) do
+					if line:find("src=" .. x .. " ", 1, true) or line:find("dst=" .. x .. " ", 1, true) then hit = true break end
+				end
+				if hit and (line:match("^ipv4") or line:match("^ipv6")) then
 					local proto = line:match("^ipv[46]%s+%d+%s+(%w+)") or "?"
 					local state = line:match("%s([A-Z][A-Z_]+)%s+src=") or ""
 					if line:find("%[UNREPLIED%]") then state = "UNREPLIED" end
@@ -326,12 +335,12 @@ function action_ipspeed_detail()
 					local a, b = srcs[1], dsts[1]
 					local b1, b2 = bts[1] or 0, bts[2] or 0
 					local remote, rip, rport, up, down
-					if a == ip then
+					if ips[a] then
 						remote = (b or "?") .. ":" .. (dports[1] or "?")
 						rip = b
 						rport = dports[1]
 						up, down = b1, b2
-					elseif b == ip then
+					elseif ips[b] then
 						remote = (a or "?") .. ":" .. (sports[1] or "?")
 						rip = a
 						rport = sports[1]
@@ -407,6 +416,40 @@ function host_macs()
 	return map
 end
 
+function norm6(a)
+	if not a or not a:find(":") then return a end
+	a = a:lower():gsub("%%.*$", "")
+	local p = {}
+	for part in a:gmatch("[^:]+") do p[#p + 1] = part end
+	if a:find("::", 1, true) then
+		local head = a:match("^(.-)::") or ""
+		local hc = 0
+		for _ in head:gmatch("[^:]+") do hc = hc + 1 end
+		local out = {}
+		for i = 1, hc do out[#out + 1] = p[i] end
+		for _ = 1, 8 - #p do out[#out + 1] = "0" end
+		for i = hc + 1, #p do out[#out + 1] = p[i] end
+		p = out
+	end
+	for i = 1, #p do p[i] = string.format("%04x", tonumber(p[i], 16) or 0) end
+	return table.concat(p, ":")
+end
+
+function host_macs6()
+	local map = {}
+	local p = io.popen("ip -6 neigh show 2>/dev/null")
+	if p then
+		for l in p:lines() do
+			local ip, mac = l:match("^(%x[%x:]+)%s+.*lladdr%s+(%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)")
+			if ip and mac and not ip:match("^[fF][eE]80:") then
+				map[norm6(ip)] = string.upper(mac)
+			end
+		end
+		p:close()
+	end
+	return map
+end
+
 function action_ipspeed()
 	local sys = require "luci.sys"
 	local jsonc = require "luci.jsonc"
@@ -423,6 +466,7 @@ function action_ipspeed()
 		local ok2, n = pcall(function() return ipmod.IPv4(ipaddr .. "/" .. netmask) end)
 		if ok2 then net = n end
 	end
+	local macs6 = host_macs6()
 
 	local function is_real_v6(a)
 		if not a:find(":") then return true end
@@ -434,7 +478,7 @@ function action_ipspeed()
 
 	local function is_lan(a)
 		if a:find(":") then
-			return a:match("^[fF][cCdD]") ~= nil or a:match("^[fF][eE]80:") ~= nil or a == "::1"
+			return macs6[norm6(a)] ~= nil or a:match("^[fF][cCdD]") ~= nil or a:match("^[fF][eE]80:") ~= nil or a == "::1"
 		end
 		if net and net.contains then
 			local ok3, x = pcall(function() return net:contains(ipmod.IPv4(a)) end)
@@ -541,7 +585,7 @@ function action_ipspeed()
 		if dd < 0 then dd = 0 end
 		local cn = conns[ipx] or 0
 		local ctcp, cudp = tcpn[ipx] or 0, udpn[ipx] or 0
-		local mc = macs[ipx] or (known[ipx] and known[ipx].mac) or ""
+		local mc = macs[ipx] or macs6[norm6(ipx)] or (known[ipx] and known[ipx].mac) or ""
 		if ipx ~= ipaddr and (du > 0 or dd > 0) then
 			local nm = names[ipx] or (known[ipx] and known[ipx].name) or ""
 			hosts[#hosts + 1] = { ip = ipx, up = math.floor(du), down = math.floor(dd),
@@ -567,7 +611,7 @@ function action_ipspeed()
 			if (now - (k.last or 0)) <= 7 * 86400 then
 				hosts[#hosts + 1] = { ip = ipx, up = 0, down = 0, conns = 0,
 					tcp = 0, udp = 0, pps = 0, name = names[ipx] or k.name or "",
-					mac = macs[ipx] or k.mac or "", idle = true }
+					mac = macs[ipx] or macs6[norm6(ipx)] or k.mac or "", idle = true }
 			else
 				known[ipx] = nil
 			end
@@ -595,6 +639,40 @@ function action_ipspeed()
 		hosts = {}
 		tu, td, tp, tc = 0, 0, 0, 0
 	end
+
+	-- 合并同一 MAC 的 IPv4/IPv6 为一行
+	local merged, order = {}, {}
+	for _, h in ipairs(hosts) do
+		local key = (h.mac and h.mac ~= "") and h.mac or h.ip
+		local m = merged[key]
+		if not m then
+			m = { ipv4 = "", ipv6 = "", mac = h.mac or "", name = "", up = 0, down = 0,
+				conns = 0, tcp = 0, udp = 0, pps = 0, idle = true }
+			merged[key] = m
+			order[#order + 1] = m
+		end
+		if h.ip:find(":") then
+			if m.ipv6 == "" or (m.ipv6:match("^[fF][eE]80:") and not h.ip:match("^[fF][eE]80:")) then
+				m.ipv6 = h.ip
+			end
+		else
+			m.ipv4 = h.ip
+		end
+		if m.name == "" and h.name and h.name ~= "" then m.name = h.name end
+		m.up = m.up + (h.up or 0)
+		m.down = m.down + (h.down or 0)
+		m.conns = m.conns + (h.conns or 0)
+		m.tcp = m.tcp + (h.tcp or 0)
+		m.udp = m.udp + (h.udp or 0)
+		m.pps = m.pps + (h.pps or 0)
+		if not h.idle then m.idle = false end
+	end
+	hosts = {}
+	for _, m in ipairs(order) do
+		m.ip = (m.ipv4 ~= "" and m.ipv4) or m.ipv6
+		hosts[#hosts + 1] = m
+	end
+	table.sort(hosts, function(x, y) return (x.up + x.down) > (y.up + y.down) end)
 
 	luci.http.prepare_content("application/json")
 	luci.http.write_json({
