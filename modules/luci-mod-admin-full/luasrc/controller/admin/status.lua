@@ -305,7 +305,7 @@ function action_ipspeed_detail()
 					local proto = line:match("^ipv[46]%s+%d+%s+(%w+)") or "?"
 					local state = line:match("%s([A-Z][A-Z_]+)%s+src=") or ""
 					if line:find("%[UNREPLIED%]") then state = "UNREPLIED" end
-					local srcs, dsts, sports, dports, bts = {}, {}, {}, {}, {}
+					local srcs, dsts, sports, dports, bts, tps, cds = {}, {}, {}, {}, {}, {}, {}
 					for k, v in line:gmatch("(%w+)=(%S+)") do
 						if k == "src" then
 							srcs[#srcs + 1] = v
@@ -315,6 +315,10 @@ function action_ipspeed_detail()
 							sports[#sports + 1] = v
 						elseif k == "dport" then
 							dports[#dports + 1] = v
+						elseif k == "type" then
+							tps[#tps + 1] = v
+						elseif k == "code" then
+							cds[#cds + 1] = v
 						elseif k == "bytes" then
 							bts[#bts + 1] = tonumber(v) or 0
 						end
@@ -335,15 +339,27 @@ function action_ipspeed_detail()
 					else
 						remote = nil
 					end
-					if remote and rip and rip:find(":") then
-						remote = "[" .. rip .. "]:" .. (rport or "?")
+					local icmpinfo, service = "", ""
+					if proto == "icmp" or proto == "icmpv6" then
+						rport = nil
+						local t1 = tps[1]
+						local c1 = cds[1] or "0"
+						icmpinfo = (t1 or "?") .. "/" .. c1
+						remote = rip
+						service = icmp_name(proto, t1, c1)
+					else
+						service = (rport and speed_port_name(rport)) or ""
+						if remote and rip and rip:find(":") then
+							remote = "[" .. rip .. "]:" .. (rport or "?")
+						end
 					end
 					if remote then
 						out[#out + 1] = {
 							remote = remote,
 							rip = rip,
 							rport = rport,
-							service = (rport and speed_port_name(rport)) or "",
+							icmp = icmpinfo,
+							service = service,
 							proto = proto,
 							state = state,
 							state_cn = speed_state_name(state),
@@ -1091,6 +1107,24 @@ function speed_port_name(p)
 	if not p or p == "" then return "" end
 	local d = speed_names_load()
 	return d.ports[p] or PORT_NAMES[p] or ""
+end
+
+function icmp_name(proto, t, c)
+	t = tonumber(t) or -1
+	local names
+	if proto == "icmpv6" then
+		names = {
+			[1] = "目的不可达", [2] = "包过大", [3] = "超时", [4] = "参数错误",
+			[128] = "回显请求", [129] = "回显应答", [133] = "路由请求",
+			[134] = "路由通告", [135] = "邻居请求", [136] = "邻居通告", [137] = "重定向",
+		}
+	else
+		names = {
+			[0] = "回显应答", [8] = "回显请求", [3] = "目的不可达",
+			[11] = "超时", [5] = "重定向", [13] = "时间戳请求", [14] = "时间戳应答",
+		}
+	end
+	return names[t] or ("type " .. t)
 end
 
 local function speed_names_section_text(sec)
