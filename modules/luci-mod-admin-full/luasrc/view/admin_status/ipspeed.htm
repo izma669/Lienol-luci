@@ -47,7 +47,7 @@
 		<table class="cbi-section-table" style="width:100%;">
 			<thead style="position:sticky;top:0;background:#fff;z-index:1;">
 				<tr>
-					<th style="text-align:left;">方向</th>
+					<th style="text-align:left;">来源IP / 目的IP</th>
 					<th style="text-align:left;">远端地址</th>
 					<th style="text-align:left;">端口</th>
 					<th style="text-align:left;">协议</th>
@@ -62,6 +62,7 @@
 			</tbody>
 		</table>
 		</div>
+	</div>
 </div>
 
 <div id="geo_path_modal" style="display:none;position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.55);z-index:99999;align-items:center;justify-content:center;">
@@ -300,7 +301,7 @@
 				} else {
 					pdisp = portName(c.rport, c.service);
 				}
-				var dlabel = c.dir === 'in' ? '入站 ← 源' : (c.dir === 'out' ? '出站 → 目的' : '-');
+				var dlabel = c.dir === 'in' ? '来源IP' : (c.dir === 'out' ? '目的IP' : '-');
 				var dcolor = c.dir === 'in' ? '#080' : (c.dir === 'out' ? '#06c' : '#999');
 				html += '<tr><td style="white-space:nowrap;color:' + dcolor + ';">' + dlabel + '</td>' +
 					'<td>' + (c.rip || c.remote) + '</td><td>' + pdisp + '</td><td>' + c.proto + '</td><td>' +
