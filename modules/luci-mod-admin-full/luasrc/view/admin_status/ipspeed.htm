@@ -285,7 +285,13 @@
 			var html = '';
 			for (var i = 0; i < rows.length; i++) {
 				var c = rows[i];
-				html += '<tr><td>' + (c.rip || c.remote) + '</td><td>' + portName(c.rport, c.service) + '</td><td>' + c.proto + '</td><td>' +
+				var pdisp;
+				if (c.proto === 'icmp' || c.proto === 'icmpv6') {
+					pdisp = c.icmp ? ('type ' + c.icmp + (c.service ? ' ' + c.service : '')) : '-';
+				} else {
+					pdisp = portName(c.rport, c.service);
+				}
+				html += '<tr><td>' + (c.rip || c.remote) + '</td><td>' + pdisp + '</td><td>' + c.proto + '</td><td>' +
 					stateName(c.state, c.state_cn) + '</td><td style="text-align:right;">' + fmtBytes(c.up) +
 					'</td><td style="text-align:right;">' + fmtBytes(c.down) +
 					'</td><td>' + (c.loc || '-') + '</td></tr>';
