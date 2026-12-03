@@ -8,7 +8,7 @@
 	<span style="margin-left:auto;font-size:12px;font-weight:normal;display:flex;align-items:center;gap:10px;">
 		<label style="white-space:nowrap;"><input type="checkbox" id="geo_en" /> 显示IP归属地</label>
 		<button type="button" class="cbi-button" id="geo_path_btn" style="font-size:12px;padding:2px 8px;white-space:nowrap;">数据库存放路径</button>
-		<button type="button" class="cbi-button" id="geo_names_btn" style="font-size:12px;padding:2px 8px;white-space:nowrap;">地名翻译</button>
+		<button type="button" class="cbi-button" id="geo_names_btn" style="font-size:12px;padding:2px 8px;white-space:nowrap;">翻译设置</button>
 		<button type="button" class="cbi-button" id="geo_upd_btn" style="font-size:12px;padding:2px 8px;white-space:nowrap;">更新数据库</button>
 		<span id="geo_upd_msg" style="color:#888;white-space:nowrap;"></span>
 	</span>
@@ -44,6 +44,7 @@
 			<thead>
 				<tr>
 					<th style="text-align:left;">远端地址</th>
+					<th style="text-align:left;">端口</th>
 					<th style="text-align:left;">协议</th>
 					<th style="text-align:left;">状态</th>
 					<th style="text-align:right;">上行</th>
@@ -52,7 +53,7 @@
 				</tr>
 			</thead>
 			<tbody id="ipd_body">
-				<tr><td colspan="6" style="color:#888;">加载中…</td></tr>
+				<tr><td colspan="7" style="color:#888;">加载中…</td></tr>
 			</tbody>
 		</table>
 	</div>
@@ -74,10 +75,14 @@
 
 <div id="geo_names_modal" style="display:none;position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.55);z-index:99999;align-items:center;justify-content:center;">
 	<div style="background:#fff;border-radius:6px;width:90%;max-width:640px;padding:16px;">
-		<div style="font-weight:bold;margin-bottom:10px;">地名翻译</div>
-		<label style="display:block;margin-bottom:8px;"><input type="checkbox" id="geo_names_tr" /> 启用外国地名翻译</label>
-		<div style="font-size:12px;color:#888;margin-bottom:8px;">
-			下面是内置词条，可直接修改译名；只保存你改过的条目。关闭总开关则全部显示数据库原文。
+		<div style="font-weight:bold;margin-bottom:10px;">翻译设置</div>
+		<label style="display:block;margin-bottom:8px;"><input type="checkbox" id="geo_names_tr" /> 启用翻译</label>
+		<div style="font-size:12px;color:#666;margin-bottom:4px;">状态翻译（每行：状态=中文，如 TIME_WAIT=等待关闭）</div>
+		<textarea id="geo_states" style="width:100%;height:76px;box-sizing:border-box;font-family:monospace;font-size:12px;" placeholder="TIME_WAIT=等待关闭&#10;UNREPLIED=未响应"></textarea>
+		<div style="font-size:12px;color:#666;margin:8px 0 4px;">端口翻译（每行：端口=说明，如 443=HTTPS、5228=Google Play）</div>
+		<textarea id="geo_ports" style="width:100%;height:76px;box-sizing:border-box;font-family:monospace;font-size:12px;" placeholder="443=HTTPS&#10;3074=Xbox Live&#10;27015=Steam"></textarea>
+		<div style="font-size:12px;color:#888;margin:10px 0 8px;">
+			下面是内置地名词条，可直接修改译名；只保存你改过的条目。关闭总开关则全部显示数据库原文。
 		</div>
 		<input type="text" id="geo_names_filter" placeholder="搜索地名…" style="width:100%;margin-bottom:6px;box-sizing:border-box;" />
 		<div id="geo_names_list" style="max-height:320px;overflow:auto;border:1px solid #eee;border-radius:4px;"></div>
@@ -104,7 +109,9 @@
 		if (bps >= 1024) return (bps/1024).toFixed(1) + ' KB/s';
 		return Math.round(bps) + ' B/s';
 	}
-	function stateName(s){
+	var stateMap = {};
+	var portMap = {};
+	function stateName(s, cn2){
 		var map = {
 			'ESTABLISHED': '已建立',
 			'TIME_WAIT': '等待关闭',
@@ -119,8 +126,35 @@
 			'RELATED': '关联'
 		};
 		if (!s) return '-';
-		var cn = map[s];
+		var cn = stateMap[s] || cn2 || map[s];
 		return cn ? (cn + ' (' + s + ')') : s;
+	}
+	function portName(p, svc){
+		if (!p || p === '?') return '-';
+		var s = portMap[p] || svc;
+		return s ? (p + ' (' + s + ')') : p;
+	}
+	function loadTrans(cb){
+		var x = new XMLHttpRequest();
+		x.open('GET', '<%=url("admin/status/realtime/geo_names")%>?only=1&_=' + Date.now(), true);
+		x.onreadystatechange = function(){
+			if (x.readyState !== 4 || x.status !== 200) { if (cb) cb(); return; }
+			try {
+				var r = JSON.parse(x.responseText);
+				stateMap = {};
+				portMap = {};
+				(r.states || '').split('\n').forEach(function(l){
+					var m = l.match(/^\s*([^=#]+?)\s*=\s*(.+?)\s*$/);
+					if (m) stateMap[m[1]] = m[2];
+				});
+				(r.ports || '').split('\n').forEach(function(l){
+					var m = l.match(/^\s*([^=#]+?)\s*=\s*(.+?)\s*$/);
+					if (m) portMap[m[1]] = m[2];
+				});
+			} catch(e) {}
+			if (cb) cb();
+		};
+		x.send();
 	}
 	function fmtBytes(b){
 		if (b >= 1073741824) return (b/1073741824).toFixed(2) + ' GB';
@@ -133,10 +167,34 @@
 		if (p.length !== 4) return 0;
 		return (parseInt(p[0],10)<<24) + (parseInt(p[1],10)<<16) + (parseInt(p[2],10)<<8) + parseInt(p[3],10);
 	}
+	function ipcmp(a, b){
+		var av = a.indexOf(':') >= 0, bv = b.indexOf(':') >= 0;
+		if (av && bv) return a < b ? -1 : (a > b ? 1 : 0);
+		if (av) return 1;
+		if (bv) return -1;
+		return ip2num(a) - ip2num(b);
+	}
+	function fmt6(ip){
+		if (!ip || ip.indexOf(':') < 0) return ip;
+		var p = ip.split(':');
+		for (var i = 0; i < p.length; i++) p[i] = p[i].replace(/^0+/, '') || '0';
+		var bestStart = -1, bestLen = 0, curStart = -1, curLen = 0;
+		for (i = 0; i < p.length; i++) {
+			if (p[i] === '0') {
+				if (curStart < 0) { curStart = i; curLen = 0; }
+				curLen++;
+				if (curLen > bestLen) { bestLen = curLen; bestStart = curStart; }
+			} else { curStart = -1; curLen = 0; }
+		}
+		if (bestLen >= 2) {
+			return p.slice(0, bestStart).join(':') + '::' + p.slice(bestStart + bestLen).join(':');
+		}
+		return p.join(':');
+	}
 	function sortData(){
 		hosts.sort(function(a,b){
 			var r;
-			if (sortKey === 'ip') r = ip2num(a.ip) - ip2num(b.ip);
+			if (sortKey === 'ip') r = ipcmp(a.ip, b.ip);
 			else r = (a[sortKey]||0) - (b[sortKey]||0);
 			return r * sortDir;
 		});
@@ -175,7 +233,7 @@
 			var pps = h.idle ? '—' : ((h.pps || 0) + ' pps');
 			var link = '<a href="#" onclick="ipdShow(\'' + h.ip + '\');return false;" style="text-decoration:none;">' +
 				cn + ' (' + ct + '/' + cu + ')</a>';
-			html += '<tr' + style + '><td>' + h.ip + mac + name + '</td>' +
+			html += '<tr' + style + '><td>' + fmt6(h.ip) + mac + name + '</td>' +
 				'<td style="text-align:right;">' + link + '</td>' +
 				'<td style="text-align:right;">' + down + '</td>' +
 				'<td style="text-align:right;">' + up + '</td>' +
@@ -211,8 +269,8 @@
 		var body = document.getElementById('ipd_body');
 		if (!modal) return;
 		modal.style.display = 'flex';
-		if (title) title.textContent = ip + ' 的连接';
-		if (body) body.innerHTML = '<tr><td colspan="5" style="color:#888;">加载中…</td></tr>';
+		if (title) title.textContent = fmt6(ip) + ' 的连接';
+		if (body) body.innerHTML = '<tr><td colspan="7" style="color:#888;">加载中…</td></tr>';
 		var x = new XMLHttpRequest();
 		x.open('GET', '<%=url("admin/status/realtime/ipspeed_detail")%>?ip=' + encodeURIComponent(ip) + '&_=' + Date.now(), true);
 		x.onreadystatechange = function(){
@@ -227,8 +285,8 @@
 			var html = '';
 			for (var i = 0; i < rows.length; i++) {
 				var c = rows[i];
-				html += '<tr><td>' + c.remote + '</td><td>' + c.proto + '</td><td>' +
-					stateName(c.state) + '</td><td style="text-align:right;">' + fmtBytes(c.up) +
+				html += '<tr><td>' + (c.rip || c.remote) + '</td><td>' + portName(c.rport, c.service) + '</td><td>' + c.proto + '</td><td>' +
+					stateName(c.state, c.state_cn) + '</td><td style="text-align:right;">' + fmtBytes(c.up) +
 					'</td><td style="text-align:right;">' + fmtBytes(c.down) +
 					'</td><td>' + (c.loc || '-') + '</td></tr>';
 			}
@@ -360,6 +418,10 @@
 				var r = JSON.parse(x.responseText);
 				var tr = document.getElementById('geo_names_tr');
 				if (tr) tr.checked = (r.translate !== '0');
+				var st = document.getElementById('geo_states');
+				if (st) st.value = r.states || '';
+				var pt = document.getElementById('geo_ports');
+				if (pt) pt.value = r.ports || '';
 				geoEntries = r.entries || [];
 				var fi = document.getElementById('geo_names_filter');
 				if (fi) fi.value = '';
@@ -403,11 +465,17 @@
 			if (x.readyState !== 4) return;
 			var modal = document.getElementById('geo_names_modal');
 			if (modal) modal.style.display = 'none';
+			loadTrans();
 			refresh();
 		};
+		var stv = (document.getElementById('geo_states') || {}).value || '';
+		var ptv = (document.getElementById('geo_ports') || {}).value || '';
 		x.send('translate=' + (tr && tr.checked ? '1' : '0') +
-			'&names=' + encodeURIComponent(lines.join('\n')));
+			'&names=' + encodeURIComponent(lines.join('\n')) +
+			'&states=' + encodeURIComponent(stv) +
+			'&ports=' + encodeURIComponent(ptv));
 	};
+	loadTrans();
 	geoInfo();
 	refresh();
 	setInterval(refresh, 2000);
