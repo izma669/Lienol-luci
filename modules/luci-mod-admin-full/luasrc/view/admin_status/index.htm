@@ -769,8 +769,18 @@
 		<tr><td width="33%"><%:Local Time%></td><td id="localtime">-</td></tr>
 		<tr><td width="33%"><%:Uptime%></td><td id="uptime">-</td></tr>
 		<tr><td width="33%"><%:Load Average%></td><td id="loadavg">-</td></tr>
-		<tr><td width="33%"><%:CPU Used%></td><td id="cpuused">-</td></tr>
-		<tr><td width="33%">CPU 占用前三位</td><td id="cputop">-</td></tr>
+		<tr><td width="33%">CPU 状态</td><td>
+			<div style="display:flex;gap:32px;align-items:flex-start;">
+				<div>
+					<div style="font-size:12px;color:#888;">CPU 使用率</div>
+					<div id="cpuused" style="font-size:16px;font-weight:600;">-</div>
+				</div>
+				<div>
+					<div style="font-size:12px;color:#888;">进程使用率</div>
+					<div id="cputop" style="font-size:13px;line-height:1.5;">-</div>
+				</div>
+			</div>
+		</td></tr>
 	</table>
 </fieldset>
 
