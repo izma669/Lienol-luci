@@ -52,9 +52,48 @@
 			cputop[#cputop + 1] = { pid = tonumber(pid), cpu = tonumber(cpu), cmd = cmd }
 		end
 
+		local percpu = {}
+		local prev = {}
+		local pf = io.open("/tmp/luci_cpu_prev", "r")
+		if pf then
+			for line in pf:lines() do
+				local id, t, b = line:match("(%d+)%s+(%d+)%s+(%d+)")
+				if id then prev[id] = { t = tonumber(t), b = tonumber(b) } end
+			end
+			pf:close()
+		end
+		local cur = {}
+		local sf = io.open("/proc/stat", "r")
+		if sf then
+			for line in sf:lines() do
+				local id, rest = line:match("^cpu(%d+)%s+(.+)$")
+				if id then
+					local vals = {}
+					for v in rest:gmatch("%d+") do vals[#vals + 1] = tonumber(v) end
+					local idle = (vals[4] or 0) + (vals[5] or 0)
+					local total = 0
+					for _, v in ipairs(vals) do total = total + v end
+					local busy = total - idle
+					cur[id] = { t = total, b = busy }
+					local usage = 0
+					if prev[id] and total > prev[id].t then
+						usage = (busy - prev[id].b) / (total - prev[id].t) * 100
+					end
+					percpu[#percpu + 1] = { core = tonumber(id), usage = math.floor(usage + 0.5) }
+				end
+			end
+			sf:close()
+		end
+		local wf = io.open("/tmp/luci_cpu_prev", "w")
+		if wf then
+			for id, v in pairs(cur) do wf:write(id .. " " .. v.t .. " " .. v.b .. "\n") end
+			wf:close()
+		end
+
 		local rv = {
 			cpu_free   = tonumber(luci.sys.exec("top -n1 | awk '/^CPU:/ { printf(\"%d\", $8) }'")) or 0,
 			cputop    = cputop,
+			percpu    = percpu,
 			uptime     = sysinfo.uptime or 0,
 			localtime  = os.date("%Y-%m-%d") .. " " .. os.date("%X") .. " " .. translate(os.date("%A")),
 			loadavg    = sysinfo.load or { 0, 0, 0 },
@@ -719,6 +758,12 @@
 					th += info.cputop[ti].cpu + '% ' + info.cputop[ti].cmd + ' (' + info.cputop[ti].pid + ')<br />';
 				e.innerHTML = th || '-';
 			}
+			if (e = document.getElementById('percpu')) {
+				var ph = '';
+				for (var pi = 0; pi < (info.percpu || []).length; pi++)
+					ph += 'CPU' + info.percpu[pi].core + ' ' + info.percpu[pi].usage + '% &nbsp; ';
+				e.innerHTML = ph || '-';
+			}
 
 			if (e = document.getElementById('memtotal'))
 				e.innerHTML = progressbar(
@@ -778,6 +823,8 @@
 				<div>
 					<div style="font-size:12px;color:#888;">进程使用率</div>
 					<div id="cputop" style="font-size:13px;line-height:1.5;">-</div>
+					<div style="font-size:12px;color:#888;margin-top:6px;">核心占用</div>
+					<div id="percpu" style="font-size:12px;line-height:1.5;">-</div>
 				</div>
 			</div>
 		</td></tr>
