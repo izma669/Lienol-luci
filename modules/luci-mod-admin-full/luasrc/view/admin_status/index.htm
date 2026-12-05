@@ -90,9 +90,11 @@
 			wf:close()
 		end
 
+		local cores = tonumber(luci.sys.exec("nproc")) or tonumber(luci.sys.exec("grep -c ^processor /proc/cpuinfo")) or 1
 		local rv = {
 			cpu_free   = tonumber(luci.sys.exec("top -n1 | awk '/^CPU:/ { printf(\"%d\", $8) }'")) or 0,
 			cputop    = cputop,
+			cores     = cores,
 			percpu    = percpu,
 			uptime     = sysinfo.uptime or 0,
 			localtime  = os.date("%Y-%m-%d") .. " " .. os.date("%X") .. " " .. translate(os.date("%A")),
@@ -742,13 +744,23 @@
 			if (e = document.getElementById('uptime'))
 				e.innerHTML = String.format('%t', info.uptime);
 
-			if (e = document.getElementById('loadavg'))
-				e.innerHTML = String.format(
-					'<span style="color:#888;">1 分钟</span> %.02f ｜ <span style="color:#888;">5 分钟</span> %.02f ｜ <span style="color:#888;">15 分钟</span> %.02f',
-					info.loadavg[0] / 65535.0,
-					info.loadavg[1] / 65535.0,
-					info.loadavg[2] / 65535.0
-				);
+			if (e = document.getElementById('loadavg')) {
+				var nc = info.cores || 4;
+				var lv = [ info.loadavg[0] / 65535.0, info.loadavg[1] / 65535.0, info.loadavg[2] / 65535.0 ];
+				var lb = [ '1 分钟', '5 分钟', '15 分钟' ];
+				function lc(v) {
+					var r = v / nc;
+					if (r < 0.5) return '#0a8f2c';
+					if (r < 0.75) return '#00a0a0';
+					if (r < 1.0) return '#1a73e8';
+					if (r < 1.5) return '#8e44ad';
+					return '#c0392b';
+				}
+				var lh = [];
+				for (var li = 0; li < 3; li++)
+					lh.push('<span style="color:' + lc(lv[li]) + ';font-weight:600;">' + lb[li] + ' ' + lv[li].toFixed(2) + '</span>');
+				e.innerHTML = lh.join(' ｜ ');
+			}
 				
 			if (e = document.getElementById('cpuused'))
 				e.innerHTML = 100 - info.cpu_free + " %";
