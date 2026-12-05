@@ -295,10 +295,9 @@
 			var html = '';
 			for (var i = 0; i < rows.length; i++) {
 				var c = rows[i];
-				var isIcmp = (c.proto === 'icmp' || c.proto === 'icmpv6');
 				var pdisp;
-				if (isIcmp) {
-					pdisp = '-';
+				if (c.proto === 'icmp' || c.proto === 'icmpv6') {
+					pdisp = c.icmp ? ('type ' + c.icmp + (c.service ? ' ' + c.service : '')) : '-';
 				} else {
 					pdisp = portName(c.rport, c.service);
 				}
@@ -306,8 +305,8 @@
 				var dcolor = c.dir === 'in' ? '#080' : (c.dir === 'out' ? '#06c' : '#999');
 				html += '<tr><td style="white-space:nowrap;color:' + dcolor + ';">' + dlabel + '</td>' +
 					'<td>' + (c.rip || c.remote) + '</td><td>' + pdisp + '</td><td>' + c.proto + '</td><td>' +
-					stateName(c.state, c.state_cn) + '</td><td style="text-align:right;">' + (isIcmp ? '-' : fmtBytes(c.up)) +
-					'</td><td style="text-align:right;">' + (isIcmp ? '-' : fmtBytes(c.down)) +
+					stateName(c.state, c.state_cn) + '</td><td style="text-align:right;">' + fmtBytes(c.up) +
+					'</td><td style="text-align:right;">' + fmtBytes(c.down) +
 					'</td><td>' + (c.loc || '-') + '</td></tr>';
 			}
 			body.innerHTML = html;
