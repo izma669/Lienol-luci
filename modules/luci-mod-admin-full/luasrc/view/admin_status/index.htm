@@ -759,9 +759,14 @@
 				e.innerHTML = th || '-';
 			}
 			if (e = document.getElementById('percpu')) {
+				var pc = info.percpu || [];
+				var half = Math.ceil(pc.length / 2);
 				var ph = '';
-				for (var pi = 0; pi < (info.percpu || []).length; pi++)
-					ph += 'CPU' + info.percpu[pi].core + ' ' + info.percpu[pi].usage + '% &nbsp; ';
+				for (var pi = 0; pi < pc.length; pi++) {
+					ph += 'CPU' + pc[pi].core + ' ' + pc[pi].usage + '%';
+					if (pi === half - 1 && pi < pc.length - 1) ph += '<br />';
+					else if (pi < pc.length - 1) ph += ' &nbsp; ';
+				}
 				e.innerHTML = ph || '-';
 			}
 
