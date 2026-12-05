@@ -762,7 +762,7 @@
 				}
 				var lh = [];
 				for (var li = 0; li < 3; li++)
-					lh.push('<span style="color:' + lc(lv[li]) + ';font-weight:600;">' + lb[li] + ' ' + lv[li].toFixed(2) + '</span>');
+					lh.push('<span style="color:#333;">' + lb[li] + ' </span><span style="color:' + lc(lv[li]) + ';font-weight:600;">' + lv[li].toFixed(2) + '</span>');
 				e.innerHTML = lh.join(' ｜ ');
 			}
 				
@@ -842,7 +842,7 @@
 		<tr><td width="33%"><%:Kernel Version%></td><td><%=unameinfo.release or "?"%></td></tr>
 		<tr><td width="33%"><%:Local Time%></td><td id="localtime">-</td></tr>
 		<tr><td width="33%"><%:Uptime%></td><td id="uptime">-</td></tr>
-		<tr><td width="33%" title="运行队列 + 不可中断等待任务的平均数量，不是 CPU 百分比；持续高于 CPU 核心数说明有任务排队">CPU平均任务队列(1核=1.0)</td><td id="loadavg">-</td></tr>
+		<tr><td width="33%" title="运行队列 + 不可中断等待任务的平均数量，不是 CPU 百分比；持续高于 CPU 核心数说明有任务排队">CPU平均任务队列(1.0 = 排满 1 个核心)</td><td id="loadavg">-</td></tr>
 		<tr><td width="33%">CPU 状态</td><td>
 			<div style="display:flex;gap:32px;align-items:flex-start;">
 				<div>
