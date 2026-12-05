@@ -46,8 +46,15 @@
 			"sysctl -n -e net.nf_conntrack_max net.ipv4.netfilter.ip_conntrack_max"
 		):match("%d+")) or 4096
 
+		local cputop = {}
+		local toptxt = luci.sys.exec("top -b -n1 2>/dev/null | awk 'NR>4 && $1 ~ /^[0-9]+$/ { print $1 \"|\" $7 \"|\" $8; if (++n == 3) exit }'") or ""
+		for pid, cpu, cmd in toptxt:gmatch("(%d+)|(%d+)%%|([^\n]+)") do
+			cputop[#cputop + 1] = { pid = tonumber(pid), cpu = tonumber(cpu), cmd = cmd }
+		end
+
 		local rv = {
 			cpu_free   = tonumber(luci.sys.exec("top -n1 | awk '/^CPU:/ { printf(\"%d\", $8) }'")) or 0,
+			cputop    = cputop,
 			uptime     = sysinfo.uptime or 0,
 			localtime  = os.date("%Y-%m-%d") .. " " .. os.date("%X") .. " " .. translate(os.date("%A")),
 			loadavg    = sysinfo.load or { 0, 0, 0 },
@@ -706,6 +713,12 @@
 				
 			if (e = document.getElementById('cpuused'))
 				e.innerHTML = 100 - info.cpu_free + " %";
+			if (e = document.getElementById('cputop')) {
+				var th = '';
+				for (var ti = 0; ti < (info.cputop || []).length; ti++)
+					th += info.cputop[ti].cpu + '% ' + info.cputop[ti].cmd + ' (' + info.cputop[ti].pid + ')<br />';
+				e.innerHTML = th || '-';
+			}
 
 			if (e = document.getElementById('memtotal'))
 				e.innerHTML = progressbar(
@@ -757,6 +770,7 @@
 		<tr><td width="33%"><%:Uptime%></td><td id="uptime">-</td></tr>
 		<tr><td width="33%"><%:Load Average%></td><td id="loadavg">-</td></tr>
 		<tr><td width="33%"><%:CPU Used%></td><td id="cpuused">-</td></tr>
+		<tr><td width="33%">CPU 占用前三位</td><td id="cputop">-</td></tr>
 	</table>
 </fieldset>
 
