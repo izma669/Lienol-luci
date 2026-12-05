@@ -842,7 +842,7 @@
 		<tr><td width="33%"><%:Kernel Version%></td><td><%=unameinfo.release or "?"%></td></tr>
 		<tr><td width="33%"><%:Local Time%></td><td id="localtime">-</td></tr>
 		<tr><td width="33%"><%:Uptime%></td><td id="uptime">-</td></tr>
-		<tr><td width="33%" title="运行队列长度：1 分钟 / 5 分钟 / 15 分钟；持续高于 CPU 核心数说明负载偏高"><%:Load Average%></td><td id="loadavg">-</td></tr>
+		<tr><td width="33%" title="运行队列 + 不可中断等待任务的平均数量，不是 CPU 百分比；持续高于 CPU 核心数说明有任务排队"><%:平均任务队列%></td><td id="loadavg">-</td></tr>
 		<tr><td width="33%">CPU 状态</td><td>
 			<div style="display:flex;gap:32px;align-items:flex-start;">
 				<div>
