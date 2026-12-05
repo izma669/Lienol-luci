@@ -747,7 +747,7 @@
 			if (e = document.getElementById('loadavg')) {
 				var nc = info.cores || 4;
 				var lv = [ info.loadavg[0] / 65535.0, info.loadavg[1] / 65535.0, info.loadavg[2] / 65535.0 ];
-				var lb = [ '1 分钟', '5 分钟', '15 分钟' ];
+				var lb = [ '1 分钟内', '5 分钟内', '15 分钟内' ];
 				function lc(v) {
 					var r = v / nc;
 					if (r < 0.5) return '#0a8f2c';
