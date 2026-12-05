@@ -239,7 +239,7 @@
 			var ci = (typeof h.icmp === 'number') ? h.icmp : 0;
 			var pps = h.idle ? '—' : ((h.pps || 0) + ' pps');
 			var link = '<a href="#" onclick=\'ipdShow(' + JSON.stringify(ip4) + ',' + JSON.stringify(ip6) + ');return false;\' style="text-decoration:none;">' +
-				cn + ' (' + ct + '/' + cu + ')</a>';
+				cn + ' (' + ct + '/' + cu + '/' + ci + ')</a>';
 			html += '<tr' + style + '><td>' + ip4 + '</td>' +
 				'<td>' + fmt6(ip6) + '</td>' +
 				'<td style="color:#888;">' + (h.mac || '') + '</td>' +
