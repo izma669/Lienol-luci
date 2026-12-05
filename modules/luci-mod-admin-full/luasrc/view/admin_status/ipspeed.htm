@@ -22,7 +22,7 @@
 				<th style="text-align:left;">IPv6</th>
 				<th style="text-align:left;">MAC</th>
 				<th style="text-align:left;">主机名</th>
-				<th style="text-align:right;cursor:pointer;" onclick="ipSortBy('conns')">连接数(TCP/UDP) <span id="ip_sort_conns"></span></th>
+				<th style="text-align:right;cursor:pointer;" onclick="ipSortBy('conns')">连接数(TCP/UDP/ICMP) <span id="ip_sort_conns"></span></th>
 				<th style="text-align:right;cursor:pointer;" onclick="ipSortBy('down')">下行 <span id="ip_sort_down"></span></th>
 				<th style="text-align:right;cursor:pointer;" onclick="ipSortBy('up')">上行 <span id="ip_sort_up"></span></th>
 				<th style="text-align:right;cursor:pointer;" onclick="ipSortBy('pps')">包速率 <span id="ip_sort_pps"></span></th>
@@ -236,6 +236,7 @@
 			var cn = (typeof h.conns === 'number') ? h.conns : 0;
 			var ct = (typeof h.tcp === 'number') ? h.tcp : 0;
 			var cu = (typeof h.udp === 'number') ? h.udp : 0;
+			var ci = (typeof h.icmp === 'number') ? h.icmp : 0;
 			var pps = h.idle ? '—' : ((h.pps || 0) + ' pps');
 			var link = '<a href="#" onclick=\'ipdShow(' + JSON.stringify(ip4) + ',' + JSON.stringify(ip6) + ');return false;\' style="text-decoration:none;">' +
 				cn + ' (' + ct + '/' + cu + ')</a>';

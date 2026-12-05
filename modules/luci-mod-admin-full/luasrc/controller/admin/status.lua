@@ -492,7 +492,7 @@ function action_ipspeed()
 	end
 
 	local bmap, pmap = {}, {}
-	local tcpn, udpn, conns = {}, {}, {}
+	local tcpn, udpn, icmpn, conns = {}, {}, {}, {}
 
 	local f = io.open("/proc/net/nf_conntrack", "r")
 	if f then
@@ -529,6 +529,8 @@ function action_ipspeed()
 							tcpn[ipx] = (tcpn[ipx] or 0) + 1
 						elseif proto == "udp" then
 							udpn[ipx] = (udpn[ipx] or 0) + 1
+						elseif proto == "icmp" or proto == "icmpv6" then
+							icmpn[ipx] = (icmpn[ipx] or 0) + 1
 						end
 					end
 					if is_lan(a) and is_real_v6(a) then
@@ -593,7 +595,7 @@ function action_ipspeed()
 		if ipx ~= ipaddr and (du > 0 or dd > 0) then
 			local nm = names[ipx] or (known[ipx] and known[ipx].name) or ""
 			hosts[#hosts + 1] = { ip = ipx, up = math.floor(du), down = math.floor(dd),
-				conns = cn, tcp = ctcp, udp = cudp, pps = math.floor(pu + pd), name = nm, mac = mc }
+				conns = cn, tcp = ctcp, udp = cudp, icmp = icmpn[ipx] or 0, pps = math.floor(pu + pd), name = nm, mac = mc }
 			active[ipx] = true
 			known[ipx] = { name = nm, last = now, mac = mc }
 			tu = tu + du
@@ -603,7 +605,7 @@ function action_ipspeed()
 		elseif ipx ~= ipaddr then
 			local nm2 = names[ipx] or (known[ipx] and known[ipx].name) or ""
 			hosts[#hosts + 1] = { ip = ipx, up = 0, down = 0, conns = cn,
-				tcp = ctcp, udp = cudp, pps = 0, name = nm2, mac = mc, idle = true }
+				tcp = ctcp, udp = cudp, icmp = icmpn[ipx] or 0, pps = 0, name = nm2, mac = mc, idle = true }
 			active[ipx] = true
 			known[ipx] = { name = nm2, last = now, mac = mc }
 			tc = tc + cn
@@ -614,7 +616,7 @@ function action_ipspeed()
 		if ipx ~= ipaddr and not active[ipx] then
 			if (now - (k.last or 0)) <= 7 * 86400 then
 				hosts[#hosts + 1] = { ip = ipx, up = 0, down = 0, conns = 0,
-					tcp = 0, udp = 0, pps = 0, name = names[ipx] or k.name or "",
+					tcp = 0, udp = 0, icmp = 0, pps = 0, name = names[ipx] or k.name or "",
 					mac = macs[ipx] or macs6[norm6(ipx)] or k.mac or "", idle = true }
 			else
 				known[ipx] = nil
@@ -651,7 +653,7 @@ function action_ipspeed()
 		local m = merged[key]
 		if not m then
 			m = { ipv4 = "", ipv6 = "", mac = h.mac or "", name = "", up = 0, down = 0,
-				conns = 0, tcp = 0, udp = 0, pps = 0, idle = true }
+				conns = 0, tcp = 0, udp = 0, icmp = 0, pps = 0, idle = true }
 			merged[key] = m
 			order[#order + 1] = m
 		end
@@ -668,6 +670,7 @@ function action_ipspeed()
 		m.conns = m.conns + (h.conns or 0)
 		m.tcp = m.tcp + (h.tcp or 0)
 		m.udp = m.udp + (h.udp or 0)
+		m.icmp = m.icmp + (h.icmp or 0)
 		m.pps = m.pps + (h.pps or 0)
 		if not h.idle then m.idle = false end
 	end
