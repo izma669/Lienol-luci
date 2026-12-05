@@ -766,10 +766,16 @@
 				e.innerHTML = lh.join(' ｜ ');
 			}
 				
-			if (e = document.getElementById('cpuused'))
-				e.innerHTML = 100 - info.cpu_free + " %";
-			if (e = document.getElementById('iowait'))
-				e.innerHTML = info.iowait + " %";
+			if (e = document.getElementById('cpuused')) {
+				var cv = 100 - info.cpu_free;
+				e.style.color = cv < 50 ? '#0a8f2c' : cv < 70 ? '#00a0a0' : cv < 85 ? '#1a73e8' : cv < 95 ? '#8e44ad' : '#c0392b';
+				e.innerHTML = cv + " %";
+			}
+			if (e = document.getElementById('iowait')) {
+				var iv = info.iowait;
+				e.style.color = iv < 5 ? '#0a8f2c' : iv < 15 ? '#00a0a0' : iv < 30 ? '#1a73e8' : iv < 50 ? '#8e44ad' : '#c0392b';
+				e.innerHTML = iv + " %";
+			}
 			if (e = document.getElementById('cputop')) {
 				var th = '';
 				for (var ti = 0; ti < (info.cputop || []).length; ti++)
