@@ -1,0 +1,682 @@
+<%#
+LuCI - Lua Configuration Interface
+
+Copyright (C) 2013-2014, Diego Manas <diegomanas.dev@gmail.com>
+
+Initial layout based on cshark project: https://github.com/cloudshark/cshark
+Copyright (C) 2014, QA Cafe, Inc.
+
+Copyright (C) 2019, KFERMercer <iMercer@yeah.net>
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+$Id$
+
+2019-07-12  modified by KFERMercer <iMercer@yeah.com>:
+	format code & change tag name
+
+-%>
+<%+header%>
+
+<fieldset class="cbi-section">
+	<legend>开始抓包</legend>
+	<div class="cbi-section-node">
+		<table class="cbi-section-table">
+			<tr>
+				<th>接口</th>
+				<th colspan='2'>时长 / 包数</th>
+				<th>过滤条件</th>
+				<th>保存目录</th>
+				<th>操作</th>
+			</tr>
+			<tr>
+				<td>
+					<select title="接口" style="width:auto" id="cap_ifname">
+						<%
+					 local nixio = require "nixio"
+					 for k, v in ipairs(nixio.getifaddrs()) do
+						if v.family == "packet" then
+				  %>
+						<option value="<%=v.name%>"><%=v.name%> </option>
+						<%
+						end
+					  end
+				  %>
+						<option value="any">全部接口</option>
+					</select>
+				</td>
+				<td colspan='2'>
+					<input id="cap_stop_value" type="text" value="0" />
+					<select title="<%:timeout, bytes, seconds%>" id="cap_stop_unit" style="width:auto">
+						<option value="T">秒</option>
+						<option value="P">个包</option>
+					</select>
+				</td>
+				<td>
+					<div style="display:flex;gap:6px;align-items:flex-start;">
+					<input style="width:120px;margin-top:1px;" type="text" placeholder="BPF 表达式" id="cap_filter" />
+					<div style="display:flex;flex-direction:column;gap:6px;">
+						<span class="fg"><select id="cap_ip_dir" style="width:60px;"><option value="">两者</option><option value="src">源</option><option value="dst">目的</option></select><input id="cap_ip" placeholder="IP 地址" style="width:110px;" /></span>
+						<span class="fg"><select id="cap_port_dir" style="width:60px;"><option value="">两者</option><option value="src">源</option><option value="dst">目的</option></select><input id="cap_port" placeholder="端口" style="width:70px;" /></span>
+					</div>
+				</div>
+				</td>
+				<td>
+					<select id="cap_savedir" style="width:190px;">
+						<%
+						local fs = require "nixio.fs"
+						local cur = "/tmp/tcpdump/cap"
+						local f = io.open("/etc/tcpdump.savedir", "r")
+						if f then cur = (f:read("*l") or cur):gsub("%s+$", ""); f:close() end
+						local seen = {}
+						local opts = { cur, "/tmp/tcpdump/cap" }
+						for _, base in ipairs({"/mnt", "/tmp/mnt"}) do
+							for d in fs.glob(base .. "/*") do
+								local st = fs.stat(d)
+								if st and st.type == "dir" then opts[#opts + 1] = d end
+							end
+						end
+						for _, p in ipairs(opts) do
+							if not seen[p] then
+								seen[p] = true
+						%>
+							<option value="<%=p%>"<% if p == cur then %> selected<% end %>><%=p%></option>
+						<%
+							end
+						end
+						%>
+					</select><button type="button" class="cbi-button" onclick="browseDir('/mnt')">浏览</button>
+				</td>
+				<td>
+					<input type="button" id="bt_capture" value="加载中" class="cbi-button" disabled />
+				</td>
+			</tr>
+		</table>
+	</div>
+</fieldset>
+
+<fieldset class="cbi-section">
+	<legend>抓包输出</legend>
+	<span id="tcpdump-message"></span>
+	<span id="tcpdump-log"></span>
+</fieldset>
+
+<hr />
+
+<fieldset class="cbi-section">
+	<legend>抓包文件</legend>
+	<div class="cbi-section-node">
+		<table id="t_list" class="cbi-section-table">
+			<tr class="cbi-section-table-titles">
+				<th class="cbi-section-table-cell">文件名</th>
+				<th class="cbi-section-table-cell">修改时间</th>
+				<th class="cbi-section-table-cell">大小</th>
+				<th class="cbi-section-table-cell">操作</th>
+			</tr>
+		</table>
+	</div>
+</fieldset>
+
+<hr />
+
+<script type="text/javascript" src="<%=resource%>/cbi.js"></script>
+<script type="text/javascript">//<![CDATA[
+
+	var capture_active = false;
+	var capture_name;
+
+	function update_button() {
+		var bt_capture = document.getElementById('bt_capture');
+		if (!capture_active) {
+			bt_capture.value = '开始抓包';
+			bt_capture.onclick = capture_start;
+		} else {
+			bt_capture.value = '停止抓包';
+			bt_capture.onclick = capture_stop;
+		}
+		bt_capture.disabled = false;
+	}
+
+	function capture_start() {
+		var elem_ifname = document.getElementById('cap_ifname');
+		var elem_stop_value = document.getElementById('cap_stop_value');
+		var elem_stop_unit = document.getElementById('cap_stop_unit');
+		var ifname = elem_ifname.options[elem_ifname.selectedIndex].value;
+		var stop_value = elem_stop_value.value;
+		var stop_unit = elem_stop_unit.options[elem_stop_unit.selectedIndex].value;
+		var bpf = (document.getElementById('cap_filter').value || '').replace(/^\s+|\s+$/g, '');
+		var ip = (document.getElementById('cap_ip').value || '').replace(/^\s+|\s+$/g, '');
+		var ipDir = document.getElementById('cap_ip_dir').value;
+		var port = (document.getElementById('cap_port').value || '').replace(/^\s+|\s+$/g, '');
+		var portDir = document.getElementById('cap_port_dir').value;
+		var parts = [];
+		if (bpf) parts.push(bpf);
+		if (ip) parts.push((ipDir ? ipDir + ' ' : '') + 'host ' + ip);
+		if (port) parts.push((portDir ? portDir + ' ' : '') + 'port ' + port);
+		var filter = parts.join(' and ');
+		var x = new XMLHttpRequest();
+		x.open('POST', '<%=luci.dispatcher.build_url("admin", "network", "tcpdump")%>/capture_start', true);
+		x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+		x.onreadystatechange = function() {
+			if (x.readyState !== 4) return;
+			var j = null;
+			try { j = JSON.parse(x.responseText); } catch(e) {}
+			update_callback(x, j);
+		};
+		var saveDir = (document.getElementById('cap_savedir') || {}).value || '';
+		x.send('save_dir=' + encodeURIComponent(saveDir) + '&ifname=' + encodeURIComponent(ifname) + '&stop_value=' + encodeURIComponent(stop_value) +
+			'&stop_unit=' + encodeURIComponent(stop_unit) + '&filter=' + encodeURIComponent(filter));
+	}
+
+	function capture_stop() {
+		XHR.get('<%=luci.dispatcher.build_url("admin", "network", "tcpdump")%>/capture_stop',
+			null, update_callback)
+	}
+
+	function update_poll() {
+		XHR.poll(10, '<%=luci.dispatcher.build_url("admin", "network", "tcpdump")%>/update',
+			null, update_callback)
+	}
+
+	function update_callback(xhr, json) {
+		console.log(xhr)
+		console.log(json)
+		update_table(xhr, json)
+		update_status(xhr, json)
+	}
+
+	function update_table(xhr, json) {
+		var table = document.getElementById("t_list");
+		if (!table) return;
+		// Remove all rows except headers
+		while (table.rows.length > 1) {
+			table.deleteRow(-1);
+		}
+
+		if (!xhr) {
+			var cell = table.insertRow(-1).insertCell(0);
+			cell.colSpan = table.rows[0].cells.length;
+			cell.innerHTML = '<em><br />无法获取抓包列表</em>';
+			return;
+		}
+		var entries = json.list.entries;
+		if (!entries || !entries.length) {
+			var cell = table.insertRow(-1).insertCell(0);
+			cell.colSpan = table.rows[0].cells.length;
+			cell.innerHTML = '<em><br />还没有抓包文件</em>';
+			return;
+		}
+		// Add rows
+		var total_size = 0
+		for (var i = 0; i < entries.length; i++) {
+			var row = table.insertRow(-1);
+			total_size += entries[i].size;
+			var url = '<%=luci.dispatcher.build_url("admin", "network", "tcpdump")%>'
+			row.insertCell().innerHTML = '<a href="#"  onclick="capture_get(\'pcap\', \'' + entries[i].name + '\')">' + entries[i].name + '</a>';
+			row.insertCell().innerHTML = human_date(entries[i].mtime);
+			row.insertCell().innerHTML = human_size(entries[i].size);
+			var cell = row.insertCell();
+			cell.innerHTML += '<input type="button" onclick="capture_get(\'pcap\', \'' + entries[i].name + '\')" class="cbi-button cbi-button-download" value ="pcap 文件" />';
+			cell.innerHTML += '<input type="button" onclick="capture_view(\'' + entries[i].name + '\')" class="cbi-button" value ="查看内容" />';
+			cell.innerHTML += '<input type="button" onclick="capture_filter_view(\'' + entries[i].name + '\')" class="cbi-button cbi-button-download" value ="过滤规则" />';
+			cell.lastChild.disabled = !entries[i].filter;
+			cell.innerHTML += '<input type="button" onclick="capture_stats(\'' + entries[i].name + '\')" class="cbi-button" value ="统计" />';
+			cell.innerHTML += '<input type="button" onclick="if(confirm(\'确定删除这个抓包文件？\')) capture_remove(\'' + entries[i].name + '\')" class="cbi-button cbi-button-reset" value ="删除" />';
+		}
+		// Add summary row at the end
+		var row = table.insertRow(-1);
+		row.insertCell().innerHTML = '<b>全部文件</b>';
+		row.insertCell();
+		row.insertCell().innerHTML = human_size(total_size);
+		row.insertCell().innerHTML = '<input type="button" onclick="capture_get(\'all\')" class="cbi-button cbi-button-download" value ="全部下载" />';
+		row.cells[row.cells.length - 1].innerHTML += '<input type="button" onclick="capture_remove(\'all\')" class="cbi-button cbi-button-reset" value ="删除" />';
+	}
+
+	function update_status(xhr, json) {
+		capture_active = json.capture.active;
+		capture_name = json.capture.cap_name;
+		var in_use;
+		in_use = document.getElementById("tcpdump-message");
+		var msg = ""
+		if (json.cmd.hasOwnProperty("msg")) {
+			for (var i = 0; i < json.cmd.msg.length; i++) {
+				msg += json.cmd.msg[i] + "\n";
+			}
+		} else {
+			msg = json.capture.msg;
+		}
+		in_use.innerHTML = "<pre>" + msg + "</pre>";
+		in_use = document.getElementById("tcpdump-log");
+		if (capture_active) {
+			in_use.innerHTML = "<pre>" + json.capture.log + "</pre>";
+		} else {
+			in_use.innerHTML = ""
+		}
+		update_button()
+	}
+
+	function human_size(size) {
+		var units = ["B", "KiB", "MiB", "GiB"]
+		var unit_index = 0
+		while (size > 1024 && unit_index < 3) {
+			unit_index += 1
+			size /= 1024
+		}
+		return Math.round(size * 100) / 100 + " " + units[unit_index]
+	}
+
+	function human_date(date_seconds) {
+		var date = new Date(date_seconds * 1000)
+		return date.getDate() + "/" + (date.getMonth() + 1) + "/" + date.getFullYear() + " " +
+			date.getHours() + ":" + date.getMinutes() + ":" + date.getSeconds()
+	}
+
+	var viewSessions = [], viewPackets = [], viewMode = 'text', viewListMode = 'session', selIdx = 0, sortKey = 'start', sortAsc = true, currentCap = '', lastMatched = 0;
+	function capEsc(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+	function isLocal(ip) {
+		return /^192\.168\./.test(ip) || /^10\./.test(ip) || /^172\.(1[6-9]|2[0-9]|3[01])\./.test(ip) ||
+			/^[fF][eE]80:/.test(ip) || /^[fF][cCdD]/.test(ip);
+	}
+	function buildSessions() {
+		var map = {}, arr = [];
+		for (var i = 0; i < viewPackets.length; i++) {
+			var p = viewPackets[i];
+			var key = p.proto + '|' + p.src + '|' + p.sport + '|' + p.dst + '|' + p.dport;
+			var s = map[key];
+			if (!s) {
+				s = { proto: p.proto, src: p.src, sport: p.sport, dst: p.dst, dport: p.dport,
+					count: 0, bytes: 0, start: p.time, end: p.time, payloads: [], hexs: [] };
+				map[key] = s; arr.push(s);
+			}
+			s.count++;
+			s.bytes += p.len || (p.payload || '').length;
+			if (p.time < s.start) s.start = p.time;
+			if (p.time > s.end) s.end = p.time;
+			s.payloads.push(p.payload || ''); s.hexs.push(p.hex || '');
+		}
+		for (var j = 0; j < arr.length; j++) {
+			var x = arr[j];
+			if (isLocal(x.src) || !isLocal(x.dst)) {
+				x.local = x.src; x.lport = x.sport; x.remote = x.dst; x.rport = x.dport;
+			} else {
+				x.local = x.dst; x.lport = x.dport; x.remote = x.src; x.rport = x.sport;
+			}
+		}
+		viewSessions = arr;
+	}
+	function th(label, key) {
+		var arrow = (sortKey === key) ? (sortAsc ? ' ▲' : ' ▼') : '';
+		return '<th style="cursor:pointer;" onclick="sortPackets(\'' + key + '\')">' + label + arrow + '</th>';
+	}
+	function sortPackets(key) {
+		if (sortKey === key) sortAsc = !sortAsc; else { sortKey = key; sortAsc = true; }
+		viewSessions.sort(function(a, b) {
+			var av = a[key] == null ? '' : a[key], bv = b[key] == null ? '' : b[key];
+			if (key === 'count' || key === 'bytes' || key === 'lport' || key === 'rport') { av = parseInt(av, 10) || 0; bv = parseInt(bv, 10) || 0; }
+			if (av < bv) return sortAsc ? -1 : 1;
+			if (av > bv) return sortAsc ? 1 : -1;
+			return 0;
+		});
+		renderPackets();
+	}
+	function selectPacket(i) {
+		if (i < 0 || i >= viewSessions.length) return;
+		selIdx = i;
+		var rows = document.querySelectorAll('#tcpdump_view_text tr[data-i]');
+		for (var r = 0; r < rows.length; r++) rows[r].className = (r === i) ? 'sel' : '';
+		var s = viewSessions[i];
+		var textAll = s.payloads.join('\n---\n');
+		var hexAll = s.hexs.join('\n---\n');
+		var content;
+		if (viewMode === 'hex') {
+			content = hexAll;
+		} else if (viewMode === 'url') {
+			var urls = [], seen = {}, re = /https?:\/\/[^\s"'<>]+/g, mm;
+			for (var ui = 0; ui < s.payloads.length; ui++) {
+				while ((mm = re.exec(s.payloads[ui])) !== null) {
+					if (!seen[mm[0]]) { seen[mm[0]] = 1; urls.push(mm[0]); }
+				}
+			}
+			content = urls.length ? urls.join('\n') : '(未发现 URL)';
+		} else if (viewMode === 'auto') {
+			var printable = 0, total = textAll.length || 1;
+			for (var ci = 0; ci < textAll.length; ci++) {
+				var cc = textAll.charCodeAt(ci);
+				if ((cc >= 32 && cc < 127) || cc === 10 || cc === 13 || cc === 9) printable++;
+			}
+			content = (printable / total >= 0.75) ? textAll : hexAll;
+		} else {
+			content = textAll;
+		}
+		if (content.length > 12000) content = content.substring(0, 12000) + '\n...';
+		var head = '协议: ' + s.proto + '\n本地: ' + s.local + ':' + s.lport + '\n远程: ' + s.remote + ':' + s.rport +
+			'\n数据包: ' + s.count + ' 个 / ' + s.bytes + ' 字节\n捕获: ' + s.start + '\n结束: ' + s.end + '\n\n';
+		document.getElementById('tcpdump_detail').textContent = head + content;
+	}
+	function updateCountMsg() {
+		var fm = document.getElementById('filter_msg');
+		if (!fm) return;
+		if (viewListMode === 'packet') fm.textContent = '搜索到 ' + lastMatched + ' 个数据包';
+		else fm.textContent = '搜索到 ' + lastMatched + ' 个数据包，' + viewSessions.length + ' 个会话';
+	}
+	function setListMode(m) {
+		viewListMode = m;
+		var sel = document.getElementById('cap_view');
+		if (sel) sel.value = m;
+		selIdx = 0;
+		updateCountMsg();
+		renderPackets();
+	}
+	function selectRawPacket(i) {
+		if (i < 0 || i >= viewPackets.length) return;
+		selIdx = i;
+		var rows = document.querySelectorAll('#tcpdump_view_text tr[data-i]');
+		for (var r = 0; r < rows.length; r++) rows[r].className = (r === i) ? 'sel' : '';
+		var p = viewPackets[i];
+		var content = (viewMode === 'hex') ? (p.hex || '') : (p.payload || '');
+		var head = '时间: ' + p.time + '\n协议: ' + p.proto + '\n源: ' + p.src + ':' + p.sport + '\n目的: ' + p.dst + ':' + p.dport + '\n信息: ' + p.info + '\n\n';
+		document.getElementById('tcpdump_detail').textContent = head + content;
+	}
+	function renderPacketList() {
+		var box = document.getElementById('tcpdump_view_text');
+		if (!viewPackets.length) { box.textContent = '没有可显示的数据'; return; }
+		var h = '<style>#tcpdump_view_text table th{position:sticky;top:0;background:#fff;z-index:3;box-shadow:0 1px 0 #ddd;}' +
+			'#tcpdump_view_text table td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 6px;}' +
+			'#tcpdump_view_text tr.sel td{background:#b6d4fe !important;}</style>' +
+			'<table class="cbi-section-table" style="width:100%;table-layout:fixed;">' +
+			'<colgroup><col style="width:40px"><col style="width:200px"><col style="width:55px"><col><col style="width:55px"><col><col style="width:55px"><col style="width:70px"><col style="width:170px"></colgroup>' +
+			'<thead><tr><th>#</th><th>时间</th><th>协议</th><th>源IP</th><th>源端口</th><th>目的IP</th><th>目的端口</th><th>长度</th><th>信息</th></tr></thead><tbody>';
+		for (var i = 0; i < viewPackets.length; i++) {
+			var p = viewPackets[i];
+			h += '<tr data-i="' + i + '" onclick="selectRawPacket(' + i + ')" style="cursor:pointer;">' +
+				'<td>' + (i + 1) + '</td><td>' + capEsc(p.time) + '</td><td>' + capEsc(p.proto) + '</td>' +
+				'<td title="' + capEsc(p.src) + '">' + capEsc(p.src) + '</td><td>' + capEsc(p.sport || '-') + '</td>' +
+				'<td title="' + capEsc(p.dst) + '">' + capEsc(p.dst) + '</td><td>' + capEsc(p.dport || '-') + '</td>' +
+				'<td>' + (p.len || 0) + '</td><td title="' + capEsc(p.info) + '">' + capEsc(p.info) + '</td></tr>';
+		}
+		box.innerHTML = h + '</tbody></table>';
+		selectRawPacket(selIdx < viewPackets.length ? selIdx : 0);
+	}
+	function renderPackets() {
+		if (viewListMode === 'packet') { renderPacketList(); return; }
+		var box = document.getElementById('tcpdump_view_text');
+		if (!box) return;
+		if (!viewSessions.length) { box.textContent = '没有可显示的数据'; return; }
+		var maxL = 0, maxR = 0;
+		for (var i = 0; i < viewSessions.length; i++) {
+			maxL = Math.max(maxL, (viewSessions[i].local || '').length);
+			maxR = Math.max(maxR, (viewSessions[i].remote || '').length);
+		}
+		var lw = Math.max(120, Math.min(280, Math.round(maxL * 7.2)));
+		var rw = Math.max(120, Math.min(280, Math.round(maxR * 7.2)));
+		var h = '<style>#tcpdump_view_text table th{position:sticky;top:0;background:#fff;z-index:3;box-shadow:0 1px 0 #ddd;}' +
+			'#tcpdump_view_text table td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 6px;}' +
+			'#tcpdump_view_text tr.sel td{background:#b6d4fe !important;}' +
+			'.dmbtn.active{background:#2d6cdf !important;color:#fff !important;border-color:#2d6cdf !important;}</style>' +
+			'<table class="cbi-section-table" style="width:100%;table-layout:fixed;">' +
+			'<colgroup><col style="width:40px"><col style="width:50px"><col style="width:' + lw + 'px"><col style="width:50px"><col style="width:' + rw + 'px"><col style="width:50px"><col style="width:55px"><col style="width:75px"><col style="width:160px"><col style="width:160px"></colgroup>' +
+			'<thead><tr><th>#</th>' + th('协议','proto') + th('本地地址','local') + th('本地端口','lport') +
+			th('远程地址','remote') + th('远程端口','rport') + th('包数','count') + th('字节','bytes') +
+			th('捕获时间','start') + th('结束时间','end') + '</tr></thead><tbody>';
+		for (var k = 0; k < viewSessions.length; k++) {
+			var s = viewSessions[k];
+			h += '<tr data-i="' + k + '" onclick="selectPacket(' + k + ')" style="cursor:pointer;">' +
+				'<td>' + (k + 1) + '</td><td>' + capEsc(s.proto) + '</td><td title="' + capEsc(s.local) + '">' + capEsc(s.local) + '</td><td>' + capEsc(s.lport || '-') + '</td>' +
+				'<td title="' + capEsc(s.remote) + '">' + capEsc(s.remote) + '</td><td>' + capEsc(s.rport || '-') + '</td>' +
+				'<td>' + s.count + '</td><td>' + s.bytes + '</td><td title="' + capEsc(s.start) + '">' + capEsc(s.start) + '</td><td title="' + capEsc(s.end) + '">' + capEsc(s.end) + '</td></tr>';
+		}
+		box.innerHTML = h + '</tbody></table>';
+		selectPacket(selIdx < viewSessions.length ? selIdx : 0);
+	}
+	function setViewMode(m) {
+		viewMode = m;
+		var btns = document.querySelectorAll('#detail_btns .dmbtn');
+		for (var i = 0; i < btns.length; i++) {
+			btns[i].className = 'cbi-button dmbtn' + (btns[i].getAttribute('data-mode') === m ? ' active' : '');
+		}
+		selectPacket(selIdx);
+	}
+	document.addEventListener('keydown', function(e) {
+		var modal = document.getElementById('tcpdump_view_modal');
+		if (!modal || modal.style.display === 'none') return;
+		if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+			e.preventDefault();
+			var total = (viewListMode === 'packet') ? viewPackets.length : viewSessions.length;
+			var n = selIdx + (e.key === 'ArrowDown' ? 1 : -1);
+			if (n >= 0 && n < total) {
+				if (viewListMode === 'packet') selectRawPacket(n); else selectPacket(n);
+				var row = document.querySelector('#tcpdump_view_text tr[data-i="' + n + '"]');
+				if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
+			}
+		}
+	});
+	function reloadDecode() { if (currentCap) capture_view(currentCap); }
+	var browseCur = '', dirParent = '/mnt';
+	function browseDir(path) {
+		var modal = document.getElementById('tcpdump_dir_modal');
+		var list = document.getElementById('dir_list');
+		if (!modal || !list) return;
+		modal.style.display = 'block';
+		list.innerHTML = '加载中...';
+		var x = new XMLHttpRequest();
+		x.open('POST', '<%=luci.dispatcher.build_url("admin", "network", "tcpdump")%>/capture_browse', true);
+		x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+		x.onreadystatechange = function() {
+			if (x.readyState !== 4) return;
+			try {
+				var r = JSON.parse(x.responseText);
+				browseCur = r.path; dirParent = r.parent;
+				document.getElementById('dir_cur').textContent = r.path;
+				var h = '';
+				for (var i = 0; i < r.dirs.length; i++) {
+					h += '<div style="padding:6px 12px;cursor:pointer;" onclick="browseDir(\'' + r.dirs[i].path + '\')">📁 ' + r.dirs[i].name + '</div>';
+				}
+				if (!h) h = '<div style="padding:8px 12px;color:#888;">没有子目录</div>';
+				list.innerHTML = h;
+			} catch(e) { list.textContent = '读取失败'; }
+		};
+		x.send('path=' + encodeURIComponent(path));
+	}
+	function newDir() {
+		var name = prompt('新目录名称');
+		if (!name) return;
+		var x = new XMLHttpRequest();
+		x.open('POST', '<%=luci.dispatcher.build_url("admin", "network", "tcpdump")%>/capture_mkdir', true);
+		x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+		x.onreadystatechange = function() {
+			if (x.readyState !== 4) return;
+			try {
+				var r = JSON.parse(x.responseText);
+				if (r.ok) browseDir(r.path); else alert(r.error || '创建失败');
+			} catch(e) { alert('创建失败'); }
+		};
+		x.send('path=' + encodeURIComponent(browseCur) + '&name=' + encodeURIComponent(name));
+	}
+
+	function chooseDir() {
+		var sel = document.getElementById('cap_savedir');
+		if (!sel) return;
+		var found = false;
+		for (var i = 0; i < sel.options.length; i++) if (sel.options[i].value === browseCur) found = true;
+		if (!found) { var o = document.createElement('option'); o.value = browseCur; o.text = browseCur; sel.add(o); }
+		sel.value = browseCur;
+		document.getElementById('tcpdump_dir_modal').style.display = 'none';
+	}
+
+	function capture_filter_view(cap_name) {
+		var modal = document.getElementById('tcpdump_filter_modal');
+		var pre = document.getElementById('tcpdump_filter_text');
+		if (!modal || !pre) return;
+		modal.style.display = 'block';
+		pre.textContent = '加载中...';
+		var x = new XMLHttpRequest();
+		x.open('POST', '<%=luci.dispatcher.build_url("admin", "network", "tcpdump")%>/capture_filter_view', true);
+		x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+		x.onreadystatechange = function() {
+			if (x.readyState !== 4) return;
+			try {
+				var r = JSON.parse(x.responseText);
+				pre.textContent = r.ok ? (r.text || '(空)') : (r.error || '读取失败');
+			} catch(e) { pre.textContent = '读取失败'; }
+		};
+		x.send('name=' + encodeURIComponent(cap_name));
+	}
+
+	function capture_stats(cap_name) {
+		var modal = document.getElementById('tcpdump_stats_modal');
+		var pre = document.getElementById('tcpdump_stats_text');
+		if (!modal || !pre) return;
+		modal.style.display = 'block';
+		pre.textContent = '统计中...';
+		var x = new XMLHttpRequest();
+		x.open('POST', '<%=luci.dispatcher.build_url("admin", "network", "tcpdump")%>/capture_stats', true);
+		x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+		x.onreadystatechange = function() {
+			if (x.readyState !== 4) return;
+			try {
+				var r = JSON.parse(x.responseText);
+				if (!r.ok) { pre.textContent = r.error || '统计失败'; return; }
+				var sz = r.size || 0, units = ['B','KB','MB','GB'], ui = 0;
+				while (sz > 1024 && ui < 3) { sz /= 1024; ui++; }
+				pre.textContent = '文件：' + r.name + '\n大小：' + (Math.round(sz * 100) / 100) + ' ' + units[ui] +
+					'\n数据包：' + r.count + ' 个\n开始：' + (r.first || '-') + '\n结束：' + (r.last || '-');
+			} catch(e) { pre.textContent = '统计失败'; }
+		};
+		x.send('name=' + encodeURIComponent(cap_name));
+	}
+
+	function capture_view(cap_name) {
+		var modal = document.getElementById('tcpdump_view_modal');
+		var box = document.getElementById('tcpdump_view_text');
+		if (!modal || !box) return;
+		currentCap = cap_name;
+		modal.style.display = 'block';
+		box.innerHTML = '加载中...';
+		var bpf = (document.getElementById('cap_filter2') || {}).value || '';
+		var ip = (document.getElementById('cap_ip') || {}).value || '';
+		var ipDir = (document.getElementById('cap_ip_dir') || {}).value || '';
+		var port = (document.getElementById('cap_port') || {}).value || '';
+		var portDir = (document.getElementById('cap_port_dir') || {}).value || '';
+		var search = (document.getElementById('cap_search') || {}).value || '';
+		var limit = (document.getElementById('cap_limit') || {}).value || '500';
+		var tailMode = (document.getElementById('cap_tail') || {}).value || '';
+		var x = new XMLHttpRequest();
+		x.open('POST', '<%=luci.dispatcher.build_url("admin", "network", "tcpdump")%>/capture_decode', true);
+		x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+		x.onreadystatechange = function() {
+			if (x.readyState !== 4) return;
+			try {
+				var r = JSON.parse(x.responseText);
+				viewPackets = r.packets || [];
+				buildSessions();
+				var mx = parseInt((document.getElementById('cap_maxpkts') || {}).value, 10);
+				if (mx > 0) viewSessions = viewSessions.filter(function(s) { return s.count <= mx; });
+				lastMatched = r.matched || 0;
+				updateCountMsg();
+				if (viewSessions.length) renderPackets();
+				else box.textContent = r.text || r.error || '';
+			} catch(e) { box.textContent = '解析失败'; }
+		};
+		x.send('name=' + encodeURIComponent(cap_name) + '&mode=ascii&filter=' + encodeURIComponent(bpf) +
+			'&ip=' + encodeURIComponent(ip) + '&ip_dir=' + encodeURIComponent(ipDir) + '&port=' + encodeURIComponent(port) +
+			'&port_dir=' + encodeURIComponent(portDir) + '&search=' + encodeURIComponent(search) + '&limit=' + encodeURIComponent(limit) + '&tail=' + encodeURIComponent(tailMode));
+	}
+
+	function capture_get(type, cap_name) {
+		var iframe;
+		iframe = document.getElementById("hiddenDownloader");
+		if (iframe == null) {
+			iframe = document.createElement('iframe');
+			iframe.id = "hiddenDownloader";
+			iframe.style.visibility = 'hidden';
+			document.body.appendChild(iframe);
+		}
+		iframe.src = '<%=luci.dispatcher.build_url("admin", "network", "tcpdump")%>/capture_get/' + type + '/' + cap_name;
+	}
+
+	function capture_remove(cap_name) {
+		XHR.get('<%=luci.dispatcher.build_url("admin", "network", "tcpdump")%>/capture_remove/' + cap_name, null, update_callback)
+	}
+
+	document.onload = update_poll();
+//]]></script>
+<div id="tcpdump_filter_modal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.55);z-index:9997;">
+	<div style="background:#fff;margin:80px auto;width:620px;border-radius:6px;overflow:hidden;box-shadow:0 8px 30px rgba(0,0,0,.3);">
+		<div style="padding:8px 12px;background:#f5f5f5;border-bottom:1px solid #ddd;display:flex;justify-content:space-between;align-items:center;">
+			<b>过滤规则</b>
+			<button type="button" class="cbi-button" onclick="document.getElementById('tcpdump_filter_modal').style.display='none'">关闭</button>
+		</div>
+		<pre id="tcpdump_filter_text" style="margin:0;padding:14px;font-size:13px;line-height:1.6;background:#fff;color:#111;white-space:pre-wrap;">加载中...</pre>
+	</div>
+</div>
+<div id="tcpdump_dir_modal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.55);z-index:9999;">
+	<div style="background:#fff;margin:60px auto;width:560px;max-height:80vh;display:flex;flex-direction:column;border-radius:6px;overflow:hidden;">
+		<div style="padding:8px 12px;background:#f5f5f5;border-bottom:1px solid #ddd;display:flex;justify-content:space-between;align-items:center;">
+			<b>选择保存目录</b><span id="dir_cur" style="font-size:12px;color:#666;"></span>
+			<button type="button" class="cbi-button" onclick="document.getElementById('tcpdump_dir_modal').style.display='none'">关闭</button>
+		</div>
+		<div id="dir_list" style="flex:1;overflow:auto;padding:6px 0;"></div>
+		<div style="padding:8px 12px;border-top:1px solid #ddd;display:flex;gap:8px;">
+			<button type="button" class="cbi-button" onclick="browseDir(dirParent)">上一级</button>
+			<button type="button" class="cbi-button" onclick="newDir()">新建文件夹</button>
+			<button type="button" class="cbi-button cbi-button-apply" onclick="chooseDir()">选择当前目录</button>
+		</div>
+	</div>
+</div>
+<div id="tcpdump_stats_modal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.55);z-index:9998;">
+	<div style="background:#fff;margin:80px auto;width:520px;border-radius:6px;overflow:hidden;box-shadow:0 8px 30px rgba(0,0,0,.3);">
+		<div style="padding:8px 12px;background:#f5f5f5;border-bottom:1px solid #ddd;display:flex;justify-content:space-between;align-items:center;">
+			<b>抓包统计</b>
+			<button type="button" class="cbi-button" onclick="document.getElementById('tcpdump_stats_modal').style.display='none'">关闭</button>
+		</div>
+		<pre id="tcpdump_stats_text" style="margin:0;padding:14px;font-size:13px;line-height:1.7;background:#fff;color:#111;white-space:pre-wrap;">加载中...</pre>
+	</div>
+</div>
+<div id="tcpdump_view_modal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.55);z-index:9999;">
+	<style>.fg{display:inline-flex;align-items:center;}
+.bpf-help{position:relative;cursor:help;font-size:12px;color:#555;}
+.bpf-help .bpf-tip{display:none;position:absolute;top:20px;left:0;background:#333;color:#fff;padding:8px 10px;border-radius:4px;white-space:nowrap;z-index:10000;font-size:12px;line-height:1.7;box-shadow:0 2px 8px rgba(0,0,0,.25);}
+.bpf-help:hover .bpf-tip{display:block;}.fg select{border-radius:4px 0 0 4px;}.fg input{border-radius:0 4px 4px 0;border-left:0;}</style>
+	<div style="background:#fff;margin:40px auto;width:98vw;max-width:none;height:92vh;display:flex;flex-direction:column;border-radius:6px;overflow:hidden;">
+		<div style="padding:8px 12px;background:#f5f5f5;border-bottom:1px solid #ddd;display:flex;justify-content:space-between;align-items:center;">
+			<b>抓包内容</b>
+			<span style="font-size:12px;color:#555;">视图</span>
+			<select id="cap_view" onchange="setListMode(this.value)" style="width:80px;"><option value="session">会话</option><option value="packet">数据包</option></select>
+			<span class="bpf-help">语法<span class="bpf-tip">udp port 1900 — 只看 UDP 1900 端口<br>tcp and host 192.168.0.187 — 只看该 IP 的 TCP<br>src net 192.168.0.0/24 — 源地址属于该网段<br>icmp — 只看 ICMP（ping）<br>not arp — 排除 ARP<br>udp and port 53 — UDP 53 端口（DNS）</span></span>
+			<input id="cap_filter2" placeholder="BPF" style="width:160px;" />
+			<span class="fg"><select id="cap_ip_dir" style="width:60px;"><option value="">两者</option><option value="src">源</option><option value="dst">目的</option></select><input id="cap_ip" placeholder="IP 地址" style="width:110px;" /></span>
+			<span class="fg"><select id="cap_port_dir" style="width:60px;"><option value="">两者</option><option value="src">源</option><option value="dst">目的</option></select><input id="cap_port" placeholder="端口" style="width:70px;" /></span>
+			<input id="cap_maxpkts" placeholder="会话最大包数" style="width:105px;" />
+			<input id="cap_search" placeholder="文本内容" style="width:120px;" />
+			<button type="button" class="cbi-button" onclick="reloadDecode()">过滤</button>
+			<span id="filter_msg" style="font-size:12px;color:#666;"></span>
+			<span style="font-size:12px;color:#555;">读取位置</span>
+			<select id="cap_tail" onchange="reloadDecode()" style="width:80px;"><option value="">开头</option><option value="1">末尾</option></select>
+			<span style="font-size:12px;color:#555;">处理数据包数</span>
+			<select id="cap_limit" style="width:95px;" onchange="reloadDecode()">
+				<option value="300">300 个包</option>
+				<option value="500">500 个包</option>
+				<option value="1000">1000 个包</option>
+			</select>
+			<button type="button" class="cbi-button" onclick="reloadDecode()">处理</button>
+			<button type="button" class="cbi-button" onclick="document.getElementById('tcpdump_view_modal').style.display='none'">关闭</button>
+		</div>
+		<div id="tcpdump_view_text" style="margin:0;padding:0;overflow:auto;font-size:12px;line-height:1.35;flex:1;min-height:0;"></div>
+		<div style="border-top:1px solid #ddd;height:35%;min-height:180px;display:flex;flex-direction:column;background:#fff;">
+			<div style="padding:4px 10px;font-size:12px;color:#666;display:flex;align-items:center;gap:10px;">详情
+				<span id="detail_btns">
+					<button type="button" class="cbi-button dmbtn active" data-mode="auto" onclick="setViewMode('auto')">自动</button>
+					<button type="button" class="cbi-button dmbtn" data-mode="text" onclick="setViewMode('text')">ASCII 码</button>
+					<button type="button" class="cbi-button dmbtn" data-mode="hex" onclick="setViewMode('hex')">十六进制值</button>
+					<button type="button" class="cbi-button dmbtn" data-mode="url" onclick="setViewMode('url')">URL 列表</button>
+				</span>
+			</div>
+			<pre id="tcpdump_detail" style="margin:0;padding:12px;overflow:auto;flex:1;font-size:13px;line-height:1.55;color:#111;background:#fff;font-family:Consolas,Menlo,Monaco,monospace;font-weight:500;"></pre>
+		</div>
+	</div>
+</div>
+<%+footer%>
