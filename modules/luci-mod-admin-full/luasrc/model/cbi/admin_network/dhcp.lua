@@ -193,7 +193,7 @@ local function pxe_parse(text)
 		pxe_uefi32 = pxe_first_match(text, "^dhcp%-boot=.*tag:efi32,(.+)$"),
 		pxe_arm64  = pxe_first_match(text, "^dhcp%-boot=.*tag:arm64,(.+)$"),
 		pxe_ipxe4  = pxe_first_match(text, "^dhcp%-boot=tag:ipxe,(.+)$"),
-		pxe_ipxe6  = pxe_first_match(text, "^dhcp%-option=option6:59,(.+)$", "^dhcp%-option=option6:bootfile%-url,(.+)$"),
+
 	}
 end
 
@@ -227,9 +227,6 @@ local function pxe_block(v)
 	if v.pxe_ipxe4 ~= "" then
 		add("dhcp-match=set:ipxe,175")
 		add("dhcp-boot=tag:ipxe," .. v.pxe_ipxe4)
-	end
-	if v.pxe_ipxe6 ~= "" then
-		add("dhcp-option=option6:59," .. v.pxe_ipxe6)
 	end
 	add(PXE_END)
 	return out
@@ -267,6 +264,8 @@ local function pxe_write(v)
 				line:match("^dhcp%-boot=.*tag:!bios,") or
 				line:match("^dhcp%-boot=.*tag:ipxe,") or
 				pxe_starts(line, "dhcp-option=option6:59,") or
+
+
 				pxe_starts(line, "dhcp-option=option6:bootfile-url,") or
 				line:match("^#%s*ipxe boot config")
 			if is_pxe then
@@ -299,191 +298,6 @@ local function is_lan_iface(name)
 	name = name or ""
 	return name == "br-lan" or name == "lan" or name == "eth0.1"
 		or name:match("^br%-lan%.") ~= nil
-end
-
-local function detect_ipv6()
-	local list, seen = {}, {}
-	local ok, nixio = pcall(require, "nixio")
-	if not ok or not nixio.getifaddrs then return list end
-	local ifs = nixio.getifaddrs() or {}
-	for _, a in ipairs(ifs) do
-		local ip = a.addr
-		if is_lan_iface(a.name) and (a.family == "inet6" or a.family == 10)
-			and ip and ip ~= "::1"
-			and not ip:match("^fe80:") and not ip:match("^::ffff:") then
-			ip = ip:match("^[^%%]+") or ip
-			if not seen[ip] then
-				seen[ip] = true
-				list[#list+1] = ip
-			end
-		end
-	end
-	table.sort(list)
-	return list
-end
-
-local function js_quote(s)
-	return '"' .. s:gsub("\\", "\\\\"):gsub('"', '\\"'):gsub("\r", ""):gsub("\n", "\\n") .. '"'
-end
-
-local function html_escape(s)
-	return (s:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;"))
-end
-
-local function list_tftp_files()
-	local list = {}
-	local ok, nixio = pcall(require, "nixio")
-	if not ok or not nixio.fs then return list end
-	local dir = "/mnt/mmcblk0p1/tftp/"
-	local okdir, iter = pcall(nixio.fs.dir, dir)
-	if not okdir or not iter then return list end
-	for name in iter do
-		local st = nixio.fs.stat(dir .. name)
-		if st and st.type == "reg" then list[#list+1] = name end
-	end
-	table.sort(list)
-	return list
-end
-
-local function build_ipv6_picker(addr, files)
-	local opts = {}
-	for i = 1, #files do
-		if addr and addr ~= "" then
-			local u = "tftp://[" .. addr .. "]/" .. files[i]
-			opts[i] = '<option value="' .. html_escape(u) .. '">' .. html_escape(u) .. '</option>'
-		end
-	end
-	local addrjs = js_quote(addr or "")
-	local copyurl = luci.dispatcher.build_url("admin/network/pxe_copy6") or "/cgi-bin/luci/admin/network/pxe_copy6"
-	return [[
-<style>
-#pxe6-line { display:flex; align-items:center; gap:6px; }
-#pxe6-line span { white-space:nowrap; }
-#pxe6-select { flex:1; min-width:0; width:auto; max-width:100%; padding:3px 4px; }
-input[name$="pxe_ipxe6"] { width:620px !important; max-width:100%; }
-</style>
-<div id="pxe6-line" style="margin:2px 0;">
-	<span>选择菜单文件以生成地址：</span>
-	<select id="pxe6-select" class="cbi-input-select">
-		<option value="">-- 请选择 --</option>]] .. table.concat(opts, "") .. [[
-	</select>
-</div>
-<script type="text/javascript">
-(function(){
-	var addr = ]] .. addrjs .. [[;
-	var copyUrl = ]] .. js_quote(copyurl) .. [[;
-	function doCopy(src, dst, cb) {
-		var x = new XMLHttpRequest();
-		x.open("POST", copyUrl, true);
-		x.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
-		x.onreadystatechange = function(){
-			if (x.readyState !== 4) return;
-			var r = {};
-			try { r = JSON.parse(x.responseText); } catch (e) {}
-			if (cb) cb(r);
-		};
-		x.send("src=" + encodeURIComponent(src) + "&dst=" + encodeURIComponent(dst) + "&addr=" + encodeURIComponent(addr));
-	}
-	function toast() {
-		if (document.cookie.indexOf('pxe_saved=1') < 0) return;
-		var d = document.createElement('div');
-		d.textContent = '写入参数成功';
-		d.style.cssText = 'position:fixed;top:18px;right:18px;z-index:999999;background:#1a7f37;color:#fff;padding:10px 16px;border-radius:6px;font-weight:bold;box-shadow:0 2px 8px rgba(0,0,0,.2);';
-		document.body.appendChild(d);
-		document.cookie = 'pxe_saved=1; Path=/; Max-Age=0';
-		setTimeout(function(){ d.style.transition='opacity .4s'; d.style.opacity='0'; setTimeout(function(){ d.remove(); },450); }, 3000);
-	}
-	function input() { return document.querySelector('input[name$="pxe_ipxe6"]'); }
-	function pxe4() { return document.querySelector('input[name$="pxe_ipxe4"]'); }
-	function addIpv6Name(p) {
-		if (!p) return p;
-		var slash = p.lastIndexOf('/');
-		var dir = slash >= 0 ? p.substring(0, slash + 1) : '';
-		var name = slash >= 0 ? p.substring(slash + 1) : p;
-		if (!name) return p;
-		var dot = name.lastIndexOf('.');
-		if (dot <= 0) return dir + name + 'ipv6';
-		return dir + name.substring(0, dot) + 'ipv6' + name.substring(dot);
-	}
-	function convMsg(text, ok) {
-		var m = document.getElementById('pxe4-conv-msg');
-		if (!m) return;
-		m.textContent = text;
-		m.style.color = ok ? '#1a7f37' : '#c00';
-	}
-	function convert4to6() {
-		var a = pxe4();
-		if (!a) { convMsg('未找到 IPv4 启动菜单输入框', false); return; }
-		if (!addr) { convMsg('未检测到内网 IPv6，无法转换', false); return; }
-		var v = (a.value || '').trim();
-		if (!v) { convMsg('IPv4 启动菜单为空', false); return; }
-		var out;
-		var m = v.match(/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^\/]+)(\/?.*)$/);
-		if (m) {
-			out = m[1] + m[2] + addIpv6Name(m[3] || '');
-		} else {
-			out = addIpv6Name(v);
-		}
-		var b = input();
-		if (!b) { convMsg('未找到 IPv6 启动菜单输入框', false); return; }
-		b.value = out;
-		b.dispatchEvent(new Event('change', {bubbles:true}));
-		var sel = document.getElementById('pxe6-select');
-		if (sel) {
-			for (var n = 0; n < sel.options.length; n++) {
-				if (sel.options[n].value === out) { sel.selectedIndex = n; break; }
-			}
-		}
-		if (out.indexOf('://') >= 0) {
-			convMsg('已写入地址 ' + out, true);
-		} else {
-			convMsg('正在生成文件 ' + out + ' …', true);
-			doCopy(v, out, function(r){
-				if (r && r.ok) convMsg('已生成文件 ' + out, true);
-				else convMsg((r && r.msg) ? r.msg : '生成文件失败', false);
-			});
-		}
-	}
-	function addConvertBtn() {
-		var a = pxe4();
-		if (!a || document.getElementById('pxe4-convert')) return;
-		var btn = document.createElement('button');
-		btn.type = 'button';
-		btn.id = 'pxe4-convert';
-		btn.className = 'cbi-button';
-		btn.textContent = '转换成一个新的IPV6启动菜单';
-		btn.style.marginLeft = '8px';
-		btn.onclick = convert4to6;
-		a.parentNode.insertBefore(btn, a.nextSibling);
-		var msg = document.createElement('span');
-		msg.id = 'pxe4-conv-msg';
-		msg.style.cssText = 'margin-left:8px;font-size:12px;color:#1a7f37;';
-		a.parentNode.insertBefore(msg, btn.nextSibling);
-	}
-	function attach() {
-		addConvertBtn();
-		var i = input();
-		var s = document.getElementById('pxe6-select');
-		if (!i || !s || i.getAttribute('data-pxe6') === '1') return;
-		i.setAttribute('data-pxe6', '1');
-		if (!addr) { s.disabled = true; return; }
-		for (var n = 0; n < s.options.length; n++) {
-			if (s.options[n].value === i.value) { s.selectedIndex = n; break; }
-		}
-		s.onchange = function() {
-			if (!s.value) return;
-			i.value = s.value;
-			i.dispatchEvent(new Event('change', {bubbles:true}));
-		};
-	}
-	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', attach);
-	else attach();
-	setTimeout(attach, 300);
-	setTimeout(attach, 900);
-	toast();
-})();
-</script>
-]]
 end
 
 local function pxe_option(name, title, desc, default, placeholder)
@@ -527,43 +341,11 @@ pxe_option("pxe_arm64", "UEFI ARM64 启动文件",
 -- The iPXE menu is the second-stage download. These fields accept
 -- a plain filename (relative to tftp-root) or a full http(s)/tftp URL.
 s:taboption("tftp", DummyValue, "_pxe_menu_note", '<span style="color:#b35c00;font-weight:bold">启动菜单文件</span>',
-	"iPXE IPv4/IPv6 启动菜单是第二级下载文件，可填完整 URL 指向其它 HTTP/TFTP 服务器，不限于本机 TFTP 根目录。")
+	"iPXE 启动菜单是第二级下载文件，可填完整 URL 指向其它 HTTP/TFTP 服务器，不限于本机 TFTP 根目录。")
 
 pxe_option("pxe_ipxe4", "iPXE IPv4 启动菜单",
 	"第二级菜单文件；可填 autoexec.ipxe，也可填 http://、https:// 或 tftp:// 完整 URL 指向其它服务器。", "autoexec.ipxe")
 
-local ipv6_addrs = detect_ipv6()
-local ipv6_example = "tftp://[IPv6地址]/autoexecipv6.ipxe"
-local ipv6_hint
-if #ipv6_addrs > 0 then
-	ipv6_example = "tftp://[" .. ipv6_addrs[1] .. "]/autoexecipv6.ipxe"
-	ipv6_hint = '检测到的LAN IPv6 地址：<span style="color:#1a7f37;font-weight:bold">' .. table.concat(ipv6_addrs, ", ") .. '</span>'
-else
-	ipv6_hint = '未检测到 LAN IPv6'
-end
-
-local ipv6_opt = pxe_option("pxe_ipxe6", "iPXE IPv6 启动菜单",
-	"【注意】IPv6 启动菜单参数必须以完整 URL表示；可直接输入完整 URL，也可只输入文件名系统会自动补其地址，或使用下方“选择菜单文件”。", "", ipv6_example)
-ipv6_opt.placeholder = ipv6_example
-ipv6_opt.size = 80
-ipv6_opt.validate = function(self, value, section)
-	local v = pxe_trim(value)
-	if v == "" then return "" end
-	if v:match("^%a[%w+.-]*://") then return v end
-	if #ipv6_addrs == 0 then
-		return nil, "未检测到 LAN IPv6，请填写完整 URL"
-	end
-	v = v:gsub("^/+", "")
-	return "tftp://[" .. ipv6_addrs[1] .. "]/" .. v
-end
-
-local ipv6_hint_opt = s:taboption("tftp", DummyValue, "_pxe_ipv6_hint", "&nbsp;", "")
-ipv6_hint_opt.value = ipv6_hint
-ipv6_hint_opt.rawhtml = true
-
-local picker_opt = s:taboption("tftp", DummyValue, "_pxe_ipv6_picker", "&nbsp;", "")
-picker_opt.value = build_ipv6_picker(ipv6_addrs[1] or "", list_tftp_files())
-picker_opt.rawhtml = true
 
 tag_s = m:section(TypedSection, "tag", translate("Tag"))
 tag_s.template = "cbi/tblsection"
