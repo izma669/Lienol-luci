@@ -354,6 +354,7 @@ local function build_ipv6_picker(addr, files)
 		end
 	end
 	local addrjs = js_quote(addr or "")
+	local copyurl = luci.dispatcher.build_url("admin/network/pxe_copy6") or "/cgi-bin/luci/admin/network/pxe_copy6"
 	return [[
 <style>
 #pxe6-line { display:flex; align-items:center; gap:6px; }
@@ -370,6 +371,19 @@ input[name$="pxe_ipxe6"] { width:620px !important; max-width:100%; }
 <script type="text/javascript">
 (function(){
 	var addr = ]] .. addrjs .. [[;
+	var copyUrl = ]] .. js_quote(copyurl) .. [[;
+	function doCopy(src, dst, cb) {
+		var x = new XMLHttpRequest();
+		x.open("POST", copyUrl, true);
+		x.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
+		x.onreadystatechange = function(){
+			if (x.readyState !== 4) return;
+			var r = {};
+			try { r = JSON.parse(x.responseText); } catch (e) {}
+			if (cb) cb(r);
+		};
+		x.send("src=" + encodeURIComponent(src) + "&dst=" + encodeURIComponent(dst) + "&addr=" + encodeURIComponent(addr));
+	}
 	function toast() {
 		if (document.cookie.indexOf('pxe_saved=1') < 0) return;
 		var d = document.createElement('div');
@@ -380,7 +394,74 @@ input[name$="pxe_ipxe6"] { width:620px !important; max-width:100%; }
 		setTimeout(function(){ d.style.transition='opacity .4s'; d.style.opacity='0'; setTimeout(function(){ d.remove(); },450); }, 3000);
 	}
 	function input() { return document.querySelector('input[name$="pxe_ipxe6"]'); }
+	function pxe4() { return document.querySelector('input[name$="pxe_ipxe4"]'); }
+	function addIpv6Name(p) {
+		if (!p) return p;
+		var slash = p.lastIndexOf('/');
+		var dir = slash >= 0 ? p.substring(0, slash + 1) : '';
+		var name = slash >= 0 ? p.substring(slash + 1) : p;
+		if (!name) return p;
+		var dot = name.lastIndexOf('.');
+		if (dot <= 0) return dir + name + 'ipv6';
+		return dir + name.substring(0, dot) + 'ipv6' + name.substring(dot);
+	}
+	function convMsg(text, ok) {
+		var m = document.getElementById('pxe4-conv-msg');
+		if (!m) return;
+		m.textContent = text;
+		m.style.color = ok ? '#1a7f37' : '#c00';
+	}
+	function convert4to6() {
+		var a = pxe4();
+		if (!a) { convMsg('未找到 IPv4 启动菜单输入框', false); return; }
+		if (!addr) { convMsg('未检测到内网 IPv6，无法转换', false); return; }
+		var v = (a.value || '').trim();
+		if (!v) { convMsg('IPv4 启动菜单为空', false); return; }
+		var out;
+		var m = v.match(/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^\/]+)(\/?.*)$/);
+		if (m) {
+			out = m[1] + m[2] + addIpv6Name(m[3] || '');
+		} else {
+			out = addIpv6Name(v);
+		}
+		var b = input();
+		if (!b) { convMsg('未找到 IPv6 启动菜单输入框', false); return; }
+		b.value = out;
+		b.dispatchEvent(new Event('change', {bubbles:true}));
+		var sel = document.getElementById('pxe6-select');
+		if (sel) {
+			for (var n = 0; n < sel.options.length; n++) {
+				if (sel.options[n].value === out) { sel.selectedIndex = n; break; }
+			}
+		}
+		if (out.indexOf('://') >= 0) {
+			convMsg('已写入地址 ' + out, true);
+		} else {
+			convMsg('正在生成文件 ' + out + ' …', true);
+			doCopy(v, out, function(r){
+				if (r && r.ok) convMsg('已生成文件 ' + out, true);
+				else convMsg((r && r.msg) ? r.msg : '生成文件失败', false);
+			});
+		}
+	}
+	function addConvertBtn() {
+		var a = pxe4();
+		if (!a || document.getElementById('pxe4-convert')) return;
+		var btn = document.createElement('button');
+		btn.type = 'button';
+		btn.id = 'pxe4-convert';
+		btn.className = 'cbi-button';
+		btn.textContent = '转换成一个新的IPV6启动菜单';
+		btn.style.marginLeft = '8px';
+		btn.onclick = convert4to6;
+		a.parentNode.insertBefore(btn, a.nextSibling);
+		var msg = document.createElement('span');
+		msg.id = 'pxe4-conv-msg';
+		msg.style.cssText = 'margin-left:8px;font-size:12px;color:#1a7f37;';
+		a.parentNode.insertBefore(msg, btn.nextSibling);
+	}
 	function attach() {
+		addConvertBtn();
 		var i = input();
 		var s = document.getElementById('pxe6-select');
 		if (!i || !s || i.getAttribute('data-pxe6') === '1') return;
