@@ -722,8 +722,8 @@ $Id$
 		</div>
 		<div id="tcpdump_filter_panel"><button type="button" class="cbi-button cbi-button-apply" id="btn_apply_filters" onclick="applyFilters()">套用规则</button></div>
 		<div id="tcpdump_view_text" style="margin:0;padding:0;overflow:auto;font-size:12px;line-height:1.35;flex:1;min-height:0;"></div>
-		<div style="border-top:1px solid #ddd;height:35%;min-height:180px;display:flex;flex-direction:column;background:#fff;">
-			<div style="padding:4px 10px;font-size:12px;color:#666;display:flex;align-items:center;gap:10px;">详情
+		<div id="tcpdump_detail_box" style="border-top:1px solid #ddd;height:35%;min-height:120px;display:flex;flex-direction:column;background:#fff;">
+			<div id="tcpdump_detail_bar" style="position:relative;padding:4px 10px;font-size:12px;color:#666;display:flex;align-items:center;gap:10px;cursor:ns-resize;user-select:none;">详情<span id="tcpdump_grip" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:60px;height:8px;border-radius:4px;background:#d0d0d0;box-shadow:inset 0 0 0 1px #b5b5b5;"></span>
 				<span id="detail_btns">
 					<button type="button" class="cbi-button dmbtn active" data-mode="auto" onclick="setViewMode('auto')">自动</button>
 					<button type="button" class="cbi-button dmbtn" data-mode="text" onclick="setViewMode('text')">ASCII 码</button>
@@ -735,4 +735,52 @@ $Id$
 		</div>
 	</div>
 </div>
-<%+footer%>
+<script type="text/javascript">
+(function(){
+	var box = document.getElementById('tcpdump_detail_box');
+	var bar = document.getElementById('tcpdump_detail_bar');
+	if (!box || !bar) return;
+	var dragging = false, startY = 0, startH = 0;
+
+	function parentH(){ return box.parentNode ? box.parentNode.clientHeight : 0; }
+	function applyH(h){
+		var max = parentH() - 80;
+		if (max < 140) max = 140;
+		if (h < 120) h = 120;
+		if (h > max) h = max;
+		box.style.height = h + 'px';
+		box.style.flex = '0 0 auto';
+	}
+	function onMove(e){
+		if (!dragging) return;
+		var y = e.touches ? e.touches[0].clientY : e.clientY;
+		applyH(startH + (startY - y));
+		if (e.cancelable) e.preventDefault();
+	}
+	function onUp(){
+		if (!dragging) return;
+		dragging = false;
+		document.body.style.cursor = '';
+		try { localStorage.setItem('tcpdump_detail_h', box.style.height); } catch(err){}
+	}
+	function onDown(e){
+		if (e.target && e.target.closest && e.target.closest('button')) return;
+		var y = e.touches ? e.touches[0].clientY : e.clientY;
+		dragging = true;
+		startY = y;
+		startH = box.getBoundingClientRect().height;
+		document.body.style.cursor = 'ns-resize';
+		if (e.cancelable) e.preventDefault();
+	}
+	bar.addEventListener('mousedown', onDown);
+	bar.addEventListener('touchstart', onDown, {passive:false});
+	document.addEventListener('mousemove', onMove);
+	document.addEventListener('touchmove', onMove, {passive:false});
+	document.addEventListener('mouseup', onUp);
+	document.addEventListener('touchend', onUp);
+	try {
+		var saved = parseInt(localStorage.getItem('tcpdump_detail_h'), 10);
+		if (saved > 0) applyH(saved);
+	} catch(err){}
+})();
+</script><%+footer%>
