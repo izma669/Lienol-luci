@@ -60,8 +60,8 @@ $Id$
 					<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
 					<input style="width:120px;margin-top:1px;" type="text" placeholder="BPF 表达式" id="cap_filter" />
 					<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-						<span class="fg"><select id="cap_ip_dir" style="width:60px;"><option value="">两者</option><option value="src">源</option><option value="dst">目的</option></select><input id="cap_ip" placeholder="IP 地址" style="width:110px;" /><label style="font-size:12px;margin-left:2px;"><input type="checkbox" id="cap_ip_ex" /> 排除</label></span>
-						<span class="fg"><select id="cap_port_dir" style="width:60px;"><option value="">两者</option><option value="src">源</option><option value="dst">目的</option></select><input id="cap_port" placeholder="端口" style="width:70px;" /><label style="font-size:12px;margin-left:2px;"><input type="checkbox" id="cap_port_ex" /> 排除</label></span>
+						<span class="fg"><select id="cap_ip_dir" style="width:60px;"><option value="">两者</option><option value="src">源</option><option value="dst">目标</option></select><input id="cap_ip" placeholder="IP 地址" style="width:110px;" /><label style="font-size:12px;margin-left:2px;"><input type="checkbox" id="cap_ip_ex" /> 排除</label></span>
+						<span class="fg"><select id="cap_port_dir" style="width:60px;"><option value="">两者</option><option value="src">源</option><option value="dst">目标</option></select><input id="cap_port" placeholder="端口" style="width:70px;" /><label style="font-size:12px;margin-left:2px;"><input type="checkbox" id="cap_port_ex" /> 排除</label></span>
 					</div>
 				</div>
 				</td>
@@ -370,7 +370,7 @@ $Id$
 			content = textAll;
 		}
 		if (content.length > 12000) content = content.substring(0, 12000) + '\n...';
-		var head = '协议: ' + s.proto + '\n本地: ' + s.local + ':' + s.lport + '\n远程: ' + s.remote + ':' + s.rport +
+		var head = '协议: ' + s.proto + '\n源: ' + s.local + ':' + s.lport + '\n目标: ' + s.remote + ':' + s.rport +
 			'\n数据包: ' + s.count + ' 个 / ' + s.bytes + ' 字节\n捕获: ' + s.start + '\n结束: ' + s.end + '\n\n';
 		document.getElementById('tcpdump_detail').textContent = head + content;
 	}
@@ -395,7 +395,7 @@ $Id$
 		for (var r = 0; r < rows.length; r++) rows[r].className = (r === i) ? 'sel' : '';
 		var p = viewPackets[i];
 		var content = (viewMode === 'hex') ? fmtHex(p.hex || '') : (p.payload || '');
-		var head = '时间: ' + p.time + '\n协议: ' + p.proto + '\n源: ' + p.src + ':' + p.sport + '\n目的: ' + p.dst + ':' + p.dport + '\n信息: ' + p.info + '\n\n';
+		var head = '时间: ' + p.time + '\n协议: ' + p.proto + '\n源: ' + p.src + ':' + p.sport + '\n目标: ' + p.dst + ':' + p.dport + '\n信息: ' + p.info + '\n\n';
 		document.getElementById('tcpdump_detail').textContent = head + content;
 	}
 	function renderPacketList() {
@@ -406,7 +406,7 @@ $Id$
 			'#tcpdump_view_text tr.sel td{background:#b6d4fe !important;}</style>' +
 			'<table class="cbi-section-table" style="width:100%;table-layout:fixed;">' +
 			'<colgroup><col style="width:40px"><col style="width:200px"><col style="width:55px"><col><col style="width:55px"><col><col style="width:55px"><col style="width:70px"><col style="width:170px"></colgroup>' +
-			'<thead><tr><th>#</th><th>时间</th><th>协议</th><th>源IP</th><th>源端口</th><th>目的IP</th><th>目的端口</th><th>长度</th><th>信息</th></tr></thead><tbody>';
+			'<thead><tr><th>#</th><th>时间</th><th>协议</th><th>源IP</th><th>源端口</th><th>目标IP</th><th>目标端口</th><th>长度</th><th>信息</th></tr></thead><tbody>';
 		for (var i = 0; i < viewPackets.length; i++) {
 			var p = viewPackets[i];
 			h += '<tr data-i="' + i + '" onclick="selectRawPacket(' + i + ')" style="cursor:pointer;">' +
@@ -436,8 +436,8 @@ $Id$
 			'.dmbtn.active{background:#2d6cdf !important;color:#fff !important;border-color:#2d6cdf !important;}</style>' +
 			'<table class="cbi-section-table" style="width:100%;table-layout:fixed;">' +
 			'<colgroup><col style="width:40px"><col style="width:50px"><col style="width:' + lw + 'px"><col style="width:80px"><col style="width:' + rw + 'px"><col style="width:80px"><col style="width:55px"><col style="width:75px"><col style="width:160px"><col style="width:160px"></colgroup>' +
-			'<thead><tr><th>#</th>' + th('协议','proto') + th('本地地址','local') + th('本地端口','lport') +
-			th('远程地址','remote') + th('远程端口','rport') + th('包数','count') + th('字节','bytes') +
+			'<thead><tr><th>#</th>' + th('协议','proto') + th('源地址','local') + th('源端口','lport') +
+			th('目标地址','remote') + th('目标端口','rport') + th('包数','count') + th('字节','bytes') +
 			th('捕获时间','start') + th('结束时间','end') + '</tr></thead><tbody>';
 		for (var k = 0; k < viewSessions.length; k++) {
 			var s = viewSessions[k];
@@ -703,8 +703,8 @@ $Id$
 			<select id="cap_view" onchange="setListMode(this.value)" style="width:80px;"><option value="session">会话</option><option value="packet">数据包</option></select>
 			<span class="bpf-help">语法<span class="bpf-tip">udp port 1900 — 只看 UDP 1900 端口<br>tcp and host 192.168.0.187 — 只看该 IP 的 TCP<br>src net 192.168.0.0/24 — 源地址属于该网段<br>icmp — 只看 ICMP（ping）<br>not arp — 排除 ARP<br>udp and port 53 — UDP 53 端口（DNS）</span></span>
 			<input id="view_filter" placeholder="BPF" style="width:90px;" />
-			<span class="fg"><select id="view_ip_dir" style="width:48px;"><option value="">两者</option><option value="src">源</option><option value="dst">目的</option></select><input id="view_ip" placeholder="IP" style="width:109px;" /><label style="font-size:12px;margin-left:2px;"><input type="checkbox" id="view_ip_ex" /> 排除</label></span>
-			<span class="fg"><select id="view_port_dir" style="width:48px;"><option value="">两者</option><option value="src">源</option><option value="dst">目的</option></select><input id="view_port" placeholder="端口" style="width:49px;" /><label style="font-size:12px;margin-left:2px;"><input type="checkbox" id="view_port_ex" /> 排除</label></span>
+			<span class="fg"><select id="view_ip_dir" style="width:48px;"><option value="">两者</option><option value="src">源</option><option value="dst">目标</option></select><input id="view_ip" placeholder="IP" style="width:109px;" /><label style="font-size:12px;margin-left:2px;"><input type="checkbox" id="view_ip_ex" /> 排除</label></span>
+			<span class="fg"><select id="view_port_dir" style="width:48px;"><option value="">两者</option><option value="src">源</option><option value="dst">目标</option></select><input id="view_port" placeholder="端口" style="width:49px;" /><label style="font-size:12px;margin-left:2px;"><input type="checkbox" id="view_port_ex" /> 排除</label></span>
 			<select id="view_pkt_cmp" style="width:70px;font-size:11px;"><option value="gt">显示大于</option><option value="lt">显示小于</option></select><input id="view_maxpkts" placeholder="包数的会话" title="多少个包的会话" style="width:69px;font-size:11px;" />
 			<input id="view_search" placeholder="文本" style="width:78px;" />
 			<span id="filter_msg" style="font-size:12px;color:#666;"></span>
