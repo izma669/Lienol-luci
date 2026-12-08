@@ -60,8 +60,8 @@ $Id$
 					<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
 					<input style="width:120px;margin-top:1px;" type="text" placeholder="BPF 表达式" id="cap_filter" />
 					<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-						<span class="fg"><select id="cap_ip_dir" style="width:60px;"><option value="">两者</option><option value="src">源</option><option value="dst">目标</option></select><input id="cap_ip" placeholder="IP 地址" style="width:110px;" /><label style="font-size:12px;margin-left:2px;"><input type="checkbox" id="cap_ip_ex" /> 排除</label></span>
-						<span class="fg"><select id="cap_port_dir" style="width:60px;"><option value="">两者</option><option value="src">源</option><option value="dst">目标</option></select><input id="cap_port" placeholder="端口" style="width:70px;" /><label style="font-size:12px;margin-left:2px;"><input type="checkbox" id="cap_port_ex" /> 排除</label></span>
+						<span class="fg"><select id="cap_ip_dir" style="width:60px;"><option value="">两者</option><option value="src">源</option><option value="dst">目的</option></select><input id="cap_ip" placeholder="IP 地址" style="width:110px;" /><label style="font-size:12px;margin-left:2px;"><input type="checkbox" id="cap_ip_ex" /> 排除</label></span>
+						<span class="fg"><select id="cap_port_dir" style="width:60px;"><option value="">两者</option><option value="src">源</option><option value="dst">目的</option></select><input id="cap_port" placeholder="端口" style="width:70px;" /><label style="font-size:12px;margin-left:2px;"><input type="checkbox" id="cap_port_ex" /> 排除</label></span>
 					</div>
 				</div>
 				</td>
@@ -275,7 +275,7 @@ $Id$
 			date.getHours() + ":" + date.getMinutes() + ":" + date.getSeconds()
 	}
 
-	var viewSessions = [], viewPackets = [], viewMode = 'text', viewListMode = 'session', selIdx = 0, sortKey = 'start', sortAsc = true, sortKeyP = 'time', sortAscP = true, currentCap = '', lastMatched = 0;
+	var viewSessions = [], viewPackets = [], viewMode = 'text', viewListMode = 'session', selIdx = 0, sortKey = 'start', sortAsc = true, currentCap = '', lastMatched = 0;
 	function capEsc(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 	function fmtHex(hex) {
 		hex = (hex || '').replace(/[^0-9a-fA-F]/g, '');
@@ -338,10 +338,7 @@ $Id$
 			if (av > bv) return sortAsc ? 1 : -1;
 			return 0;
 		});
-		var sbox = document.getElementById('tcpdump_view_text');
-		var ssl = sbox ? sbox.scrollLeft : 0;
 		renderPackets();
-		if (sbox) { sbox.scrollLeft = ssl; sbox.scrollTop = 0; }
 	}
 	function selectPacket(i) {
 		if (i < 0 || i >= viewSessions.length) return;
@@ -373,7 +370,7 @@ $Id$
 			content = textAll;
 		}
 		if (content.length > 12000) content = content.substring(0, 12000) + '\n...';
-		var head = '协议: ' + s.proto + '\n源: ' + s.local + ':' + s.lport + '\n目标: ' + s.remote + ':' + s.rport +
+		var head = '协议: ' + s.proto + '\n本地: ' + s.local + ':' + s.lport + '\n远程: ' + s.remote + ':' + s.rport +
 			'\n数据包: ' + s.count + ' 个 / ' + s.bytes + ' 字节\n捕获: ' + s.start + '\n结束: ' + s.end + '\n\n';
 		document.getElementById('tcpdump_detail').textContent = head + content;
 	}
@@ -382,6 +379,58 @@ $Id$
 		if (!fm) return;
 		if (viewListMode === 'packet') fm.textContent = '搜索到 ' + lastMatched + ' 个数据包';
 		else fm.textContent = '搜索到 ' + lastMatched + ' 个数据包，' + viewSessions.length + ' 个会话';
+	}
+	var pktSel = {};
+	function togglePkt(i, on) { if (on) pktSel[i] = 1; else delete pktSel[i]; }
+	function toggleAllPkts(on) {
+		pktSel = {};
+		if (!on) return;
+		for (var i = 0; i < viewPackets.length; i++) pktSel[i] = 1;
+		renderPackets();
+	}
+	function csvCell(x) { x = String(x == null ? '' : x); return '"' + x.replace(/"/g, '""') + '"'; }
+	function exportData() {
+		var fmt = (document.getElementById('cap_export_fmt') || {}).value || 'csv';
+		var name = 'capture_export.' + fmt;
+		var rows, html, i;
+		if (viewListMode === 'packet') {
+			rows = [];
+			for (i = 0; i < viewPackets.length; i++) if (Object.keys(pktSel).length === 0 || pktSel[i]) rows.push(viewPackets[i]);
+		} else {
+			rows = viewSessions;
+		}
+		if (!rows.length) { alert('没有可导出的数据'); return; }
+		var content;
+		if (fmt === 'json') {
+			content = JSON.stringify(viewListMode === 'packet' ? rows : rows.map(function(s) {
+				return { proto: s.proto, local: s.local, lport: s.lport, remote: s.remote, rport: s.rport,
+					packets: s.count, bytes: s.bytes, start: s.start, end: s.end };
+			}), null, 2);
+		} else if (fmt === 'html') {
+			html = '<!doctype html><meta charset="utf-8"><title>Capture Export</title><style>body{font:13px sans-serif}table{border-collapse:collapse;width:100%}th,td{border:1px solid #ccc;padding:4px;text-align:left}th{background:#eee}</style><table><tr>';
+			if (viewListMode === 'packet') {
+				html += '<th>时间</th><th>协议</th><th>源IP</th><th>源端口</th><th>目的IP</th><th>目的端口</th><th>长度</th><th>信息</th></tr>';
+				for (i = 0; i < rows.length; i++) { var p = rows[i]; html += '<tr><td>' + capEsc(p.time) + '</td><td>' + capEsc(p.proto) + '</td><td>' + capEsc(p.src) + '</td><td>' + capEsc(p.sport) + '</td><td>' + capEsc(p.dst) + '</td><td>' + capEsc(p.dport) + '</td><td>' + (p.len || 0) + '</td><td>' + capEsc(p.info) + '</td></tr>'; }
+			} else {
+				html += '<th>协议</th><th>本地地址</th><th>本地端口</th><th>远程地址</th><th>远程端口</th><th>包数</th><th>字节</th><th>开始</th><th>结束</th></tr>';
+				for (i = 0; i < rows.length; i++) { var s = rows[i]; html += '<tr><td>' + capEsc(s.proto) + '</td><td>' + capEsc(s.local) + '</td><td>' + capEsc(s.lport) + '</td><td>' + capEsc(s.remote) + '</td><td>' + capEsc(s.rport) + '</td><td>' + s.count + '</td><td>' + s.bytes + '</td><td>' + capEsc(s.start) + '</td><td>' + capEsc(s.end) + '</td></tr>'; }
+			}
+			content = html + '</table>';
+		} else {
+			var lines = [];
+			if (viewListMode === 'packet') {
+				lines.push('time,proto,src,sport,dst,dport,len,info');
+				for (i = 0; i < rows.length; i++) { var p2 = rows[i]; lines.push([p2.time,p2.proto,p2.src,p2.sport,p2.dst,p2.dport,p2.len,p2.info].map(csvCell).join(',')); }
+			} else {
+				lines.push('proto,local,lport,remote,rport,packets,bytes,start,end');
+				for (i = 0; i < rows.length; i++) { var s2 = rows[i]; lines.push([s2.proto,s2.local,s2.lport,s2.remote,s2.rport,s2.count,s2.bytes,s2.start,s2.end].map(csvCell).join(',')); }
+			}
+			content = lines.join('\n');
+		}
+		var blob = new Blob([content], { type: fmt === 'html' ? 'text/html' : (fmt === 'json' ? 'application/json' : 'text/csv') });
+		var a = document.createElement('a');
+		a.href = URL.createObjectURL(blob); a.download = name;
+		document.body.appendChild(a); a.click(); document.body.removeChild(a);
 	}
 	function setListMode(m) {
 		viewListMode = m;
@@ -398,105 +447,34 @@ $Id$
 		for (var r = 0; r < rows.length; r++) rows[r].className = (r === i) ? 'sel' : '';
 		var p = viewPackets[i];
 		var content = (viewMode === 'hex') ? fmtHex(p.hex || '') : (p.payload || '');
-		var head = '时间: ' + p.time + '\n协议: ' + p.proto + '\n源: ' + p.src + ':' + p.sport + '\n目标: ' + p.dst + ':' + p.dport + '\n信息: ' + p.info + '\n\n';
+		var head = '时间: ' + p.time + '\n协议: ' + p.proto + '\n源: ' + p.src + ':' + p.sport + '\n目的: ' + p.dst + ':' + p.dport + '\n信息: ' + p.info + '\n\n';
 		document.getElementById('tcpdump_detail').textContent = head + content;
-	}
-	function enableColResize(box, key) {
-		var table = box.querySelector('table');
-		if (!table) return;
-		var cols = table.querySelectorAll('colgroup col');
-		var ths = table.querySelectorAll('thead th');
-		if (!cols.length || !ths.length) return;
-		var store = 'tcpdump_colw_' + key;
-		try {
-			var saved = JSON.parse(localStorage.getItem(store) || '{}');
-			for (var k in saved) {
-				if (cols[k] && saved[k] > 30) cols[k].style.width = saved[k] + 'px';
-			}
-		} catch (e) {}
-		function save() {
-			var o = {};
-			for (var i = 0; i < cols.length; i++) o[i] = parseFloat(cols[i].style.width) || 0;
-			try { localStorage.setItem(store, JSON.stringify(o)); } catch (e) {}
-		}
-		for (var i = 0; i < ths.length && i < cols.length - 1; i++) {
-			(function (i) {
-				var th = ths[i];
-				th.style.position = 'relative';
-				var h = document.createElement('div');
-				h.className = 'colrs';
-				h.style.cssText = 'position:absolute;right:-2px;top:0;width:7px;height:100%;cursor:col-resize;z-index:6;';
-				h.title = '拖动调整列宽';
-				h.addEventListener('click', function(e){ e.stopPropagation(); }); 
-				th.appendChild(h);
-				h.addEventListener('mousedown', function (e) {
-					e.preventDefault();
-					e.stopPropagation();
-					var startX = e.clientX;
-					var startW = Math.round(ths[i].getBoundingClientRect().width) || 80;
-					function move(ev) {
-						var w = Math.max(40, startW + (ev.clientX - startX));
-						cols[i].style.width = w + 'px';
-					}
-					function up() {
-						document.removeEventListener('mousemove', move);
-						document.removeEventListener('mouseup', up);
-						save();
-					}
-					document.addEventListener('mousemove', move);
-					document.addEventListener('mouseup', up);
-				});
-			})(i);
-		}
-	}
-	function thP(label, key) {
-		var arrow = (sortKeyP === key) ? (sortAscP ? ' ▲' : ' ▼') : '';
-		return '<th style="cursor:pointer;" onclick="sortPacketList(\'' + key + '\')">' + label + arrow + '</th>';
-	}
-	function sortPacketList(key) {
-		if (sortKeyP === key) sortAscP = !sortAscP; else { sortKeyP = key; sortAscP = true; }
-		viewPackets.sort(function(a, b) {
-			var av = a[key] == null ? '' : a[key], bv = b[key] == null ? '' : b[key];
-			if (key === 'sport' || key === 'dport' || key === 'len') { av = parseInt(av, 10) || 0; bv = parseInt(bv, 10) || 0; }
-			if (av < bv) return sortAscP ? -1 : 1;
-			if (av > bv) return sortAscP ? 1 : -1;
-			return 0;
-		});
-		var pbox = document.getElementById('tcpdump_view_text');
-		var psl = pbox ? pbox.scrollLeft : 0;
-		selIdx = 0;
-		renderPacketList();
-		if (pbox) { pbox.scrollLeft = psl; pbox.scrollTop = 0; }
 	}
 	function renderPacketList() {
 		var box = document.getElementById('tcpdump_view_text');
-		if (!box) return;
-		var keepL = box.scrollLeft, keepT = box.scrollTop;
 		if (!viewPackets.length) { box.textContent = '没有可显示的数据'; return; }
 		var h = '<style>#tcpdump_view_text table th{position:sticky;top:0;background:#fff;z-index:3;box-shadow:0 1px 0 #ddd;}' +
 			'#tcpdump_view_text table td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 6px;}#tcpdump_view_text table th{white-space:nowrap;}' +
-			'#tcpdump_view_text tr.sel td{background:#b6d4fe !important;}#tcpdump_view_text table th{border-right:1px solid #cfcfcf;}#tcpdump_view_text table td{border-right:1px solid #ececec;}.colrs{background:rgba(45,108,223,.10);}.colrs:hover{background:rgba(45,108,223,.30);}#tcpdump_view_text{overflow-y:scroll;scrollbar-gutter:stable;}#tcpdump_detail{overflow:auto;scrollbar-gutter:stable;}</style>' +
-			'<table class="cbi-section-table" style="width:100%;min-width:1000px;table-layout:fixed;">' +
-			'<colgroup><col style="width:40px"><col style="width:205px"><col style="width:50px"><col style="width:115px"><col style="width:58px"><col style="width:115px"><col style="width:66px"><col style="width:56px"><col></colgroup>' +
-			'<thead><tr><th>#</th>' + thP('时间','time') + thP('协议','proto') + thP('源IP','src') + thP('源端口','sport') + thP('目标IP','dst') + thP('目标端口','dport') + thP('长度','len') + thP('信息','info') + '</tr></thead><tbody>';
+			'#tcpdump_view_text tr.sel td{background:#b6d4fe !important;}</style>' +
+			'<table class="cbi-section-table" style="width:100%;table-layout:fixed;">' +
+			'<colgroup><col style="width:28px"><col style="width:40px"><col style="width:200px"><col style="width:55px"><col><col style="width:55px"><col><col style="width:55px"><col style="width:70px"><col style="width:170px"></colgroup>' +
+			'<thead><tr><th></th><th>#</th><th>时间</th><th>协议</th><th>源IP</th><th>源端口</th><th>目的IP</th><th>目的端口</th><th>长度</th><th>信息</th></tr></thead><tbody>';
 		for (var i = 0; i < viewPackets.length; i++) {
 			var p = viewPackets[i];
 			h += '<tr data-i="' + i + '" onclick="selectRawPacket(' + i + ')" style="cursor:pointer;">' +
+				'<td><input type="checkbox" data-pi="' + i + '" ' + (pktSel[i] ? 'checked ' : '') + 'onclick="event.stopPropagation();togglePkt(' + i + ',this.checked)" /></td>' +
 				'<td>' + (i + 1) + '</td><td>' + capEsc(p.time) + '</td><td>' + capEsc(p.proto) + '</td>' +
 				'<td title="' + capEsc(p.src) + '">' + capEsc(p.src) + '</td><td>' + capEsc(p.sport || '-') + '</td>' +
 				'<td title="' + capEsc(p.dst) + '">' + capEsc(p.dst) + '</td><td>' + capEsc(p.dport || '-') + '</td>' +
 				'<td>' + (p.len || 0) + '</td><td title="' + capEsc(p.info) + '">' + capEsc(p.info) + '</td></tr>';
 		}
 		box.innerHTML = h + '</tbody></table>';
-		enableColResize(box, 'pkt');
 		selectRawPacket(selIdx < viewPackets.length ? selIdx : 0);
-		box.scrollLeft = keepL; box.scrollTop = keepT;
 	}
 	function renderPackets() {
 		if (viewListMode === 'packet') { renderPacketList(); return; }
 		var box = document.getElementById('tcpdump_view_text');
 		if (!box) return;
-		var keepL = box.scrollLeft, keepT = box.scrollTop;
 		if (!viewSessions.length) { box.textContent = '没有可显示的数据'; return; }
 		var maxL = 0, maxR = 0;
 		for (var i = 0; i < viewSessions.length; i++) {
@@ -507,12 +485,12 @@ $Id$
 		var rw = Math.max(120, Math.min(280, Math.round(maxR * 7.2)));
 		var h = '<style>#tcpdump_view_text table th{position:sticky;top:0;background:#fff;z-index:3;box-shadow:0 1px 0 #ddd;}' +
 			'#tcpdump_view_text table td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 6px;}' +
-			'#tcpdump_view_text tr.sel td{background:#b6d4fe !important;}#tcpdump_view_text table th{border-right:1px solid #cfcfcf;}#tcpdump_view_text table td{border-right:1px solid #ececec;}.colrs{background:rgba(45,108,223,.10);}.colrs:hover{background:rgba(45,108,223,.30);}#tcpdump_view_text{overflow-y:scroll;scrollbar-gutter:stable;}#tcpdump_detail{overflow:auto;scrollbar-gutter:stable;}' +
+			'#tcpdump_view_text tr.sel td{background:#b6d4fe !important;}' +
 			'.dmbtn.active{background:#2d6cdf !important;color:#fff !important;border-color:#2d6cdf !important;}</style>' +
-			'<table class="cbi-section-table" style="width:100%;min-width:1000px;table-layout:fixed;">' +
+			'<table class="cbi-section-table" style="width:100%;table-layout:fixed;">' +
 			'<colgroup><col style="width:40px"><col style="width:50px"><col style="width:' + lw + 'px"><col style="width:80px"><col style="width:' + rw + 'px"><col style="width:80px"><col style="width:55px"><col style="width:75px"><col style="width:160px"><col style="width:160px"></colgroup>' +
-			'<thead><tr><th>#</th>' + th('协议','proto') + th('源地址','local') + th('源端口','lport') +
-			th('目标地址','remote') + th('目标端口','rport') + th('包数','count') + th('字节','bytes') +
+			'<thead><tr><th>#</th>' + th('协议','proto') + th('本地地址','local') + th('本地端口','lport') +
+			th('远程地址','remote') + th('远程端口','rport') + th('包数','count') + th('字节','bytes') +
 			th('捕获时间','start') + th('结束时间','end') + '</tr></thead><tbody>';
 		for (var k = 0; k < viewSessions.length; k++) {
 			var s = viewSessions[k];
@@ -522,9 +500,7 @@ $Id$
 				'<td>' + s.count + '</td><td>' + s.bytes + '</td><td title="' + capEsc(s.start) + '">' + capEsc(s.start) + '</td><td title="' + capEsc(s.end) + '">' + capEsc(s.end) + '</td></tr>';
 		}
 		box.innerHTML = h + '</tbody></table>';
-		enableColResize(box, 'sess');
 		selectPacket(selIdx < viewSessions.length ? selIdx : 0);
-		box.scrollLeft = keepL; box.scrollTop = keepT;
 	}
 	function setViewMode(m) {
 		viewMode = m;
@@ -769,7 +745,7 @@ $Id$
 </div>
 <style>#tcpdump_filter_panel{display:none;position:absolute;top:54px;left:0;right:0;background:#fff;border-bottom:1px solid #ddd;padding:10px 12px;z-index:20;box-shadow:0 6px 12px rgba(0,0,0,.15);flex-wrap:wrap;align-items:center;gap:4px;}#tcpdump_filter_panel.open{display:flex;}#tcpdump_filter_panel>*{flex:0 0 auto;}#tcpdump_filter_panel .fg{display:inline-flex;}</style>
 <div id="tcpdump_view_modal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.55);z-index:9999;">
-	<style>.dmbtn.active{background:#2d6cdf !important;color:#fff !important;border-color:#2d6cdf !important;}.fg{display:inline-flex;align-items:center;white-space:nowrap;}#tcpdump_view_modal .cbi-button{white-space:nowrap;}
+	<style>.fg{display:inline-flex;align-items:center;white-space:nowrap;}#tcpdump_view_modal .cbi-button{white-space:nowrap;}
 .bpf-help{position:relative;cursor:help;font-size:12px;color:#555;}
 .bpf-help .bpf-tip{display:none;position:absolute;top:20px;left:0;background:#333;color:#fff;padding:8px 10px;border-radius:4px;white-space:nowrap;z-index:10000;font-size:12px;line-height:1.7;box-shadow:0 2px 8px rgba(0,0,0,.25);}
 .bpf-help:hover .bpf-tip{display:block;}.fg select{border-radius:4px 0 0 4px;}.fg input{border-radius:0 4px 4px 0;border-left:0;}</style>
@@ -780,8 +756,8 @@ $Id$
 			<select id="cap_view" onchange="setListMode(this.value)" style="width:80px;"><option value="session">会话</option><option value="packet">数据包</option></select>
 			<span class="bpf-help">语法<span class="bpf-tip">udp port 1900 — 只看 UDP 1900 端口<br>tcp and host 192.168.0.187 — 只看该 IP 的 TCP<br>src net 192.168.0.0/24 — 源地址属于该网段<br>icmp — 只看 ICMP（ping）<br>not arp — 排除 ARP<br>udp and port 53 — UDP 53 端口（DNS）</span></span>
 			<input id="view_filter" placeholder="BPF" style="width:90px;" />
-			<span class="fg"><select id="view_ip_dir" style="width:48px;"><option value="">两者</option><option value="src">源</option><option value="dst">目标</option></select><input id="view_ip" placeholder="IP" style="width:109px;" /><label style="font-size:12px;margin-left:2px;"><input type="checkbox" id="view_ip_ex" /> 排除</label></span>
-			<span class="fg"><select id="view_port_dir" style="width:48px;"><option value="">两者</option><option value="src">源</option><option value="dst">目标</option></select><input id="view_port" placeholder="端口" style="width:49px;" /><label style="font-size:12px;margin-left:2px;"><input type="checkbox" id="view_port_ex" /> 排除</label></span>
+			<span class="fg"><select id="view_ip_dir" style="width:48px;"><option value="">两者</option><option value="src">源</option><option value="dst">目的</option></select><input id="view_ip" placeholder="IP" style="width:109px;" /><label style="font-size:12px;margin-left:2px;"><input type="checkbox" id="view_ip_ex" /> 排除</label></span>
+			<span class="fg"><select id="view_port_dir" style="width:48px;"><option value="">两者</option><option value="src">源</option><option value="dst">目的</option></select><input id="view_port" placeholder="端口" style="width:49px;" /><label style="font-size:12px;margin-left:2px;"><input type="checkbox" id="view_port_ex" /> 排除</label></span>
 			<select id="view_pkt_cmp" style="width:70px;font-size:11px;"><option value="gt">显示大于</option><option value="lt">显示小于</option></select><input id="view_maxpkts" placeholder="包数的会话" title="多少个包的会话" style="width:69px;font-size:11px;" />
 			<input id="view_search" placeholder="文本" style="width:78px;" />
 			<span id="filter_msg" style="font-size:12px;color:#666;"></span>
@@ -794,13 +770,15 @@ $Id$
 				<option value="1000">1000 个包</option>
 			</select>
 			<button type="button" class="cbi-button" onclick="reloadDecode()">处理</button>
+			<select id="cap_export_fmt" style="width:78px;"><option value="csv">CSV</option><option value="json">JSON</option><option value="html">HTML</option></select>
+			<button type="button" class="cbi-button" onclick="exportData()">导出</button>
 			<button type="button" class="cbi-button" id="btn_filter_toggle" onclick="return toggleFilterPanel()">过滤</button>
 			<button type="button" class="cbi-button" onclick="document.getElementById('tcpdump_view_modal').style.display='none'">关闭</button>
 		</div>
 		<div id="tcpdump_filter_panel"><button type="button" class="cbi-button cbi-button-apply" id="btn_apply_filters" onclick="applyFilters()">套用规则</button></div>
 		<div id="tcpdump_view_text" style="margin:0;padding:0;overflow:auto;font-size:12px;line-height:1.35;flex:1;min-height:0;"></div>
-		<div id="tcpdump_detail_box" style="border-top:1px solid #ddd;height:35%;min-height:120px;display:flex;flex-direction:column;background:#fff;">
-			<div id="tcpdump_detail_bar" style="position:relative;padding:4px 10px;font-size:12px;color:#666;display:flex;align-items:center;gap:10px;cursor:ns-resize;user-select:none;border-top:1px solid #cfcfcf;border-bottom:1px solid #e2e2e2;background:#f6f6f6;">详情<span id="tcpdump_grip" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:60px;height:8px;border-radius:4px;background:#bdbdbd;box-shadow:inset 0 0 0 1px #9e9e9e;"></span>
+		<div style="border-top:1px solid #ddd;height:35%;min-height:180px;display:flex;flex-direction:column;background:#fff;">
+			<div style="padding:4px 10px;font-size:12px;color:#666;display:flex;align-items:center;gap:10px;">详情
 				<span id="detail_btns">
 					<button type="button" class="cbi-button dmbtn active" data-mode="auto" onclick="setViewMode('auto')">自动</button>
 					<button type="button" class="cbi-button dmbtn" data-mode="text" onclick="setViewMode('text')">ASCII 码</button>
@@ -812,52 +790,4 @@ $Id$
 		</div>
 	</div>
 </div>
-<script type="text/javascript">
-(function(){
-	var box = document.getElementById('tcpdump_detail_box');
-	var bar = document.getElementById('tcpdump_detail_bar');
-	if (!box || !bar) return;
-	var dragging = false, startY = 0, startH = 0;
-
-	function parentH(){ return box.parentNode ? box.parentNode.clientHeight : 0; }
-	function applyH(h){
-		var max = parentH() - 80;
-		if (max < 140) max = 140;
-		if (h < 120) h = 120;
-		if (h > max) h = max;
-		box.style.height = h + 'px';
-		box.style.flex = '0 0 auto';
-	}
-	function onMove(e){
-		if (!dragging) return;
-		var y = e.touches ? e.touches[0].clientY : e.clientY;
-		applyH(startH + (startY - y));
-		if (e.cancelable) e.preventDefault();
-	}
-	function onUp(){
-		if (!dragging) return;
-		dragging = false;
-		document.body.style.cursor = '';
-		try { localStorage.setItem('tcpdump_detail_h', box.style.height); } catch(err){}
-	}
-	function onDown(e){
-		if (e.target && e.target.closest && e.target.closest('button')) return;
-		var y = e.touches ? e.touches[0].clientY : e.clientY;
-		dragging = true;
-		startY = y;
-		startH = box.getBoundingClientRect().height;
-		document.body.style.cursor = 'ns-resize';
-		if (e.cancelable) e.preventDefault();
-	}
-	bar.addEventListener('mousedown', onDown);
-	bar.addEventListener('touchstart', onDown, {passive:false});
-	document.addEventListener('mousemove', onMove);
-	document.addEventListener('touchmove', onMove, {passive:false});
-	document.addEventListener('mouseup', onUp);
-	document.addEventListener('touchend', onUp);
-	try {
-		var saved = parseInt(localStorage.getItem('tcpdump_detail_h'), 10);
-		if (saved > 0) applyH(saved);
-	} catch(err){}
-})();
-</script><%+footer%>
+<%+footer%>
