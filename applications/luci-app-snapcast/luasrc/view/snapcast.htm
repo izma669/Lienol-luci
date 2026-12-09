@@ -30,7 +30,6 @@
 	<div style="margin-bottom:10px;">
 		<button type="button" class="cbi-button cbi-button-apply" onclick="scCtl('start')">启动</button>
 		<button type="button" class="cbi-button cbi-button-reset" onclick="scCtl('stop')">停止</button>
-		<button type="button" class="cbi-button" onclick="scCtl('restart')">重启</button>
 	</div>
 	<table class="cbi-section-table" id="sc_clients">
 		<tr class="cbi-section-table-titles">
@@ -62,7 +61,7 @@ function scSave(){
 	x.onreadystatechange = function(){
 		if(x.readyState!==4) return;
 		var m=document.getElementById('sc_save_msg');
-		try { var r=JSON.parse(x.responseText); m.textContent = r.ok ? '已保存' : '失败'; } catch(e) { m.textContent='失败'; }
+		try { var r=JSON.parse(x.responseText); m.textContent = r.ok ? '已保存并重启' : '失败'; } catch(e) { m.textContent='失败'; }
 		setTimeout(scLoad,1500);
 	};
 	x.send(body);
