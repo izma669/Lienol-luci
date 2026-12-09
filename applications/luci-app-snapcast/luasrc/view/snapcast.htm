@@ -1,0 +1,60 @@
+<%+header%>
+<h2 name="content">Snapcast 服务端</h2>
+
+<div class="cbi-section">
+	<div id="sc_status" style="margin-bottom:10px;color:#666;">加载中…</div>
+	<div style="margin-bottom:10px;">
+		<button type="button" class="cbi-button cbi-button-apply" onclick="scCtl('start')">启动</button>
+		<button type="button" class="cbi-button cbi-button-reset" onclick="scCtl('stop')">停止</button>
+		<button type="button" class="cbi-button" onclick="scCtl('restart')">重启</button>
+	</div>
+	<table class="cbi-section-table" id="sc_clients">
+		<tr class="cbi-section-table-titles">
+			<th class="cbi-section-table-cell">客户端</th>
+			<th class="cbi-section-table-cell">IP</th>
+			<th class="cbi-section-table-cell">延迟</th>
+			<th class="cbi-section-table-cell">音量</th>
+		</tr>
+		<tr><td colspan="4">暂无客户端</td></tr>
+	</table>
+</div>
+
+<script type="text/javascript">
+function scCtl(op){
+	var x = new XMLHttpRequest();
+	x.open('POST','<%=url("admin/services/snapcast/ctl")%>',true);
+	x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
+	x.onreadystatechange = function(){ if(x.readyState===4) setTimeout(scLoad,800); };
+	x.send('op='+encodeURIComponent(op));
+}
+function scLoad(){
+	var x = new XMLHttpRequest();
+	x.open('GET','<%=url("admin/services/snapcast/status")%>?_='+Date.now(),true);
+	x.onreadystatechange = function(){
+		if(x.readyState!==4 || x.status!==200) return;
+		var r; try{ r=JSON.parse(x.responseText); }catch(e){ return; }
+		var st = document.getElementById('sc_status');
+		st.innerHTML = (r.running ? '<span style="color:#080;">运行中</span>' : '<span style="color:#c00;">已停止</span>') +
+			' ｜ 版本：' + (r.version||'-') + ' ｜ 流：' + (r.source||'-') +
+			' ｜ 端口：' + (r.port||'-');
+		var tb = document.getElementById('sc_clients');
+		while(tb.rows.length > 1) tb.deleteRow(-1);
+		var cl = r.clients || [];
+		if(!cl.length){
+			var tr=tb.insertRow(-1); var td=tr.insertCell(0); td.colSpan=4; td.textContent='暂无客户端';
+			return;
+		}
+		for(var i=0;i<cl.length;i++){
+			var c=cl[i], tr=tb.insertRow(-1);
+			tr.insertCell(0).textContent = c.name || '-';
+			tr.insertCell(1).textContent = c.ip || '-';
+			tr.insertCell(2).textContent = c.latency + ' ms';
+			tr.insertCell(3).textContent = (c.muted ? '静音' : c.volume + '%');
+		}
+	};
+	x.send();
+}
+scLoad();
+setInterval(scLoad, 3000);
+</script>
+<%+footer%>

@@ -1,0 +1,78 @@
+<%+header%>
+<h2 name="content">Snapcast 客户端</h2>
+
+<div class="cbi-section">
+	<div id="sc_status" style="margin-bottom:10px;color:#666;">加载中…</div>
+	<div style="margin-bottom:12px;">
+		<label style="display:inline-block;width:100px;">服务器</label>
+		<input id="sc_host" placeholder="192.168.0.254" style="width:180px;" />
+		<label style="margin-left:12px;">端口</label>
+		<input id="sc_port" value="1704" style="width:70px;" />
+	</div>
+	<div style="margin-bottom:12px;">
+		<label style="display:inline-block;width:100px;">延迟</label>
+		<input id="sc_lat" value="3" style="width:70px;" /> ms
+		<label style="margin-left:12px;">声卡</label>
+		<select id="sc_card" style="min-width:180px;"></select>
+	</div>
+	<div style="margin-bottom:12px;">
+		<button type="button" class="cbi-button cbi-button-apply" onclick="scSave()">保存并应用</button>
+		<button type="button" class="cbi-button" onclick="scCtl('start')">启动</button>
+		<button type="button" class="cbi-button cbi-button-reset" onclick="scCtl('stop')">停止</button>
+		<button type="button" class="cbi-button" onclick="scCtl('restart')">重启</button>
+		<span id="sc_msg" style="margin-left:10px;color:#666;"></span>
+	</div>
+</div>
+
+<script type="text/javascript">
+function scSave(){
+	var body = 'host=' + encodeURIComponent(document.getElementById('sc_host').value) +
+		'&port=' + encodeURIComponent(document.getElementById('sc_port').value) +
+		'&latency=' + encodeURIComponent(document.getElementById('sc_lat').value) +
+		'&card=' + encodeURIComponent(document.getElementById('sc_card').value);
+	var x = new XMLHttpRequest();
+	x.open('POST','<%=url("admin/services/snapclient/save")%>',true);
+	x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
+	x.onreadystatechange = function(){
+		if(x.readyState!==4) return;
+		try { var r=JSON.parse(x.responseText); document.getElementById('sc_msg').textContent = r.ok ? '已应用' : '失败'; } catch(e) {}
+		setTimeout(scLoad,1000);
+	};
+	x.send(body);
+}
+function scCtl(op){
+	var x = new XMLHttpRequest();
+	x.open('POST','<%=url("admin/services/snapclient/ctl")%>',true);
+	x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
+	x.onreadystatechange = function(){ if(x.readyState===4) setTimeout(scLoad,800); };
+	x.send('op='+encodeURIComponent(op));
+}
+function scLoad(){
+	var x = new XMLHttpRequest();
+	x.open('GET','<%=url("admin/services/snapclient/status")%>?_='+Date.now(),true);
+	x.onreadystatechange = function(){
+		if(x.readyState!==4 || x.status!==200) return;
+		var r; try { r=JSON.parse(x.responseText); } catch(e) { return; }
+		var st=document.getElementById('sc_status');
+		st.innerHTML = (r.running?'<span style="color:#080;">运行中</span>':'<span style="color:#c00;">已停止</span>') +
+			' ｜ 版本：' + (r.version||'-');
+		document.getElementById('sc_host').value = r.host || '';
+		document.getElementById('sc_port').value = r.port || '1704';
+		document.getElementById('sc_lat').value = r.latency || '3';
+		var sel=document.getElementById('sc_card');
+		sel.innerHTML='';
+		var cards=r.cards||[];
+		for(var i=0;i<cards.length;i++){
+			var o=document.createElement('option'); o.value=cards[i].name;
+			o.textContent=cards[i].num+': '+cards[i].name;
+			if(cards[i].name===r.card) o.selected=true;
+			sel.appendChild(o);
+		}
+		if(!cards.length){ var o2=document.createElement('option'); o2.value=''; o2.textContent='未检测到声卡'; sel.appendChild(o2); }
+	};
+	x.send();
+}
+scLoad();
+setInterval(scLoad, 4000);
+</script>
+<%+footer%>
