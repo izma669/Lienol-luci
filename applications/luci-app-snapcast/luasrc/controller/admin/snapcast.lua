@@ -42,6 +42,7 @@ port = %s
 [http]
 enabled = true
 port = %s
+doc_root = /usr/share/snapserver/snapweb/
 
 [stream]
 source = alsa://?name=camilla&device=hw:Loopback,0,0
