@@ -49,6 +49,9 @@ source = alsa://?name=camilla&device=hw:Loopback,0,0
 sampleformat = 48000:16:2
 codec = %s
 buffer = %s
+
+[logging]
+filter = *:info,ControlServer:fatal
 ]], cfg.port, cfg.http_port, cfg.codec, cfg.buffer)
 	return fs.writefile("/etc/snapserver.conf", txt)
 end

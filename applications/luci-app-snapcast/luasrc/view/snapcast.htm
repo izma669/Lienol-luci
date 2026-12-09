@@ -67,6 +67,7 @@ function scSave(){
 	x.send(body);
 }
 function scLoad(){
+	if(document.hidden) return;
 	var x = new XMLHttpRequest();
 	x.open('GET','<%=url("admin/services/snapcast/status")%>?_='+Date.now(),true);
 	x.onreadystatechange = function(){
@@ -100,6 +101,6 @@ function scLoad(){
 	x.send();
 }
 scLoad();
-setInterval(scLoad, 3000);
+setInterval(scLoad, 15000);
 </script>
 <%+footer%>
