@@ -10,7 +10,7 @@ end
 local function read_conf()
 	local fs = require "nixio.fs"
 	local txt = fs.readfile("/etc/snapserver.conf") or ""
-	local cfg = { port = "1704", http_port = "1780", source = "", codec = "flac", buffer = "1000", sampleformat = "48000:16:2" }
+	local cfg = { port = "1704", http_port = "1780", source = "pipe:///tmp/snapfifo?name=camilla", codec = "pcm", buffer = "100", sampleformat = "44100:16:2" }
 	local sec = ""
 	for line in txt:gmatch("[^\r\n]+") do
 		local s = line:match("^%s*%[([^%]]+)%]")
@@ -35,6 +35,8 @@ end
 
 local function write_conf(cfg)
 	local fs = require "nixio.fs"
+	local src = cfg.source ~= "" and cfg.source or "pipe:///tmp/snapfifo?name=camilla"
+	local sf = cfg.sampleformat ~= "" and cfg.sampleformat or "44100:16:2"
 	local txt = string.format([[[server]
 host = 0.0.0.0
 port = %s
@@ -45,14 +47,14 @@ port = %s
 doc_root = /usr/share/snapserver/snapweb/
 
 [stream]
-source = alsa://?name=camilla&device=hw:Loopback,0,0
-sampleformat = 48000:16:2
+source = %s
+sampleformat = %s
 codec = %s
 buffer = %s
 
 [logging]
 filter = *:info,ControlServer:fatal
-]], cfg.port, cfg.http_port, cfg.codec, cfg.buffer)
+]], cfg.port, cfg.http_port, src, sf, cfg.codec, cfg.buffer)
 	return fs.writefile("/etc/snapserver.conf", txt)
 end
 
