@@ -36,9 +36,10 @@
 			<th class="cbi-section-table-cell">客户端</th>
 			<th class="cbi-section-table-cell">IP</th>
 			<th class="cbi-section-table-cell">延迟</th>
+			<th class="cbi-section-table-cell">设置延迟</th>
 			<th class="cbi-section-table-cell">音量</th>
 		</tr>
-		<tr><td colspan="4">暂无客户端</td></tr>
+		<tr><td colspan="5">暂无客户端</td></tr>
 	</table>
 </div>
 
@@ -66,6 +67,13 @@ function scSave(){
 	};
 	x.send(body);
 }
+function scSetLatency(id, val){
+	var x = new XMLHttpRequest();
+	x.open('POST','<%=url("admin/services/snapcast/latency")%>',true);
+	x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
+	x.onreadystatechange = function(){ if(x.readyState===4) setTimeout(scLoad,700); };
+	x.send('client='+encodeURIComponent(id)+'&latency='+encodeURIComponent(val));
+}
 function scLoad(){
 	if(document.hidden) return;
 	var x = new XMLHttpRequest();
@@ -87,7 +95,7 @@ function scLoad(){
 		while(tb.rows.length > 1) tb.deleteRow(-1);
 		var cl = r.clients || [];
 		if(!cl.length){
-			var tr=tb.insertRow(-1); var td=tr.insertCell(0); td.colSpan=4; td.textContent='暂无客户端';
+			var tr=tb.insertRow(-1); var td=tr.insertCell(0); td.colSpan=5; td.textContent='暂无客户端';
 			return;
 		}
 		for(var i=0;i<cl.length;i++){
@@ -95,7 +103,17 @@ function scLoad(){
 			tr.insertCell(0).textContent = c.name || '-';
 			tr.insertCell(1).textContent = c.ip || '-';
 			tr.insertCell(2).textContent = c.latency + ' ms';
-			tr.insertCell(3).textContent = (c.muted ? '静音' : c.volume + '%');
+			var tdSet = tr.insertCell(3);
+			var inp = document.createElement('input');
+			inp.type = 'number'; inp.min = 0; inp.max = 5000; inp.step = 1;
+			inp.value = c.latency || 0;
+			inp.style.width = '70px';
+			var btn = document.createElement('button');
+			btn.type = 'button'; btn.className = 'cbi-button';
+			btn.textContent = '设置'; btn.style.marginLeft = '6px';
+			btn.onclick = (function(id, el){ return function(){ scSetLatency(id, el.value); }; })(c.id, inp);
+			tdSet.appendChild(inp); tdSet.appendChild(btn);
+			tr.insertCell(4).textContent = (c.muted ? '静音' : c.volume + '%');
 		}
 	};
 	x.send();
