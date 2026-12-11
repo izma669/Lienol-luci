@@ -9,10 +9,32 @@ function index()
 	entry({"admin", "services", "snapcast", "ctl"}, call("action_ctl")).leaf = true
 end
 
+local function parse_source(value)
+	local base, query = value:match("^([^?]+)%?(.*)$")
+	if not base then base, query = value, "" end
+	local path = base:gsub("^pipe://", "")
+	local params = {}
+	for k, v in query:gmatch("([^&=]+)=([^&]*)") do
+		params[k] = v
+	end
+	local name = params.name or path:match("([^/]+)$") or "camilla"
+	local fmt = params.sampleformat or "44100:16:2"
+	local codec = params.codec or "pcm"
+	return { name = name, path = path, format = fmt, codec = codec }
+end
+
+local function stream_uri(s)
+	local path = s.path or ""
+	path = path:gsub("^pipe://", "")
+	if path:sub(1, 1) ~= "/" then path = "/" .. path end
+	return string.format("pipe://%s?name=%s&sampleformat=%s&codec=%s",
+		path, s.name or "camilla", s.format or "44100:16:2", s.codec or "pcm")
+end
+
 local function read_conf()
 	local fs = require "nixio.fs"
 	local txt = fs.readfile("/etc/snapserver.conf") or ""
-	local cfg = { port = "1704", http_port = "1780", source = "pipe:///tmp/snapfifo?name=camilla", codec = "pcm", buffer = "100", sampleformat = "44100:16:2" }
+	local cfg = { port = "1704", http_port = "1780", source = "pipe:///tmp/snapfifo?name=camilla", codec = "pcm", buffer = "100", sampleformat = "44100:16:2", streams = {} }
 	local sec = ""
 	for line in txt:gmatch("[^\r\n]+") do
 		local s = line:match("^%s*%[([^%]]+)%]")
@@ -24,7 +46,10 @@ local function read_conf()
 				if sec == "server" and k == "port" then cfg.port = v end
 				if sec == "http" and k == "port" then cfg.http_port = v end
 				if sec == "stream" then
-					if k == "source" then cfg.source = v end
+					if k == "source" then
+						cfg.source = v
+						cfg.streams[#cfg.streams + 1] = parse_source(v)
+					end
 					if k == "codec" then cfg.codec = v end
 					if k == "buffer" then cfg.buffer = v end
 					if k == "sampleformat" then cfg.sampleformat = v end
@@ -32,12 +57,19 @@ local function read_conf()
 			end
 		end
 	end
+	if #cfg.streams == 0 then cfg.streams[1] = parse_source(cfg.source) end
 	return cfg
 end
 
 local function write_conf(cfg)
 	local fs = require "nixio.fs"
-	local src = cfg.source ~= "" and cfg.source or "pipe:///tmp/snapfifo?name=camilla"
+	local srcs = {}
+	for _, s in ipairs(cfg.streams or {}) do
+		if s.name and s.path and s.name ~= "" and s.path ~= "" then
+			srcs[#srcs + 1] = "source = " .. stream_uri(s)
+		end
+	end
+	if #srcs == 0 then srcs[1] = "source = pipe:///tmp/snapfifo?name=camilla&sampleformat=44100:16:2&codec=pcm" end
 	local sf = cfg.sampleformat ~= "" and cfg.sampleformat or "44100:16:2"
 	local txt = string.format([[[server]
 host = 0.0.0.0
@@ -49,14 +81,14 @@ port = %s
 doc_root = /usr/share/snapserver/snapweb/
 
 [stream]
-source = %s
+%s
 sampleformat = %s
 codec = %s
 buffer = %s
 
 [logging]
 filter = *:info,ControlServer:fatal
-]], cfg.port, cfg.http_port, src, sf, cfg.codec, cfg.buffer)
+]], cfg.port, cfg.http_port, table.concat(srcs, "\n"), sf, cfg.codec, cfg.buffer)
 	return fs.writefile("/etc/snapserver.conf", txt)
 end
 
@@ -102,6 +134,7 @@ function action_status()
 		port = cfg.port, http_port = cfg.http_port,
 		codec = cfg.codec, buffer = cfg.buffer,
 		clients = clients, streams = streams,
+		config_streams = cfg.streams,
 	})
 end
 
@@ -119,6 +152,28 @@ function action_save()
 	local n = tonumber(buffer) or 1000
 	if n < 100 then n = 100 end
 	if n > 5000 then n = 5000 end
+	local streams_raw = luci.http.formvalue("streams")
+	if streams_raw and streams_raw ~= "" then
+		local jsonc = require "luci.jsonc"
+		local ok, list = pcall(jsonc.parse, streams_raw)
+		if ok and type(list) == "table" then
+			local streams, seen = {}, {}
+			for _, s in ipairs(list) do
+				local name = tostring(s.name or ""):gsub("%s+", "")
+				local path = tostring(s.path or ""):gsub("%s+", "")
+				local fmt = tostring(s.format or "44100:16:2")
+				local scodec = tostring(s.codec or "pcm")
+				path = path:gsub("^pipe://", "")
+				if name:match("^[%w_-]+$") and path:match("^/") and not seen[name]
+					and (fmt == "44100:16:2" or fmt == "48000:16:2" or fmt == "96000:16:2")
+					and (scodec == "pcm" or scodec == "flac" or scodec == "ogg" or scodec == "opus") then
+					seen[name] = true
+					streams[#streams + 1] = { name = name, path = path, format = fmt, codec = scodec }
+				end
+			end
+			if #streams > 0 then cfg.streams = streams end
+		end
+	end
 	cfg.port, cfg.http_port, cfg.codec, cfg.buffer = port, http_port, codec, tostring(n)
 	write_conf(cfg)
 	sys.exec("/etc/init.d/snapserver restart >/dev/null 2>&1")
