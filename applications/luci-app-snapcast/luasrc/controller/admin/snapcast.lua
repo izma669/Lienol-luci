@@ -5,6 +5,7 @@ function index()
 	entry({"admin", "services", "snapcast", "status"}, call("action_status")).leaf = true
 	entry({"admin", "services", "snapcast", "save"}, call("action_save")).leaf = true
 	entry({"admin", "services", "snapcast", "latency"}, call("action_latency")).leaf = true
+	entry({"admin", "services", "snapcast", "volume"}, call("action_volume")).leaf = true
 	entry({"admin", "services", "snapcast", "ctl"}, call("action_ctl")).leaf = true
 end
 
@@ -142,6 +143,26 @@ function action_latency()
 	local out = sys.exec(cmd) or ""
 	luci.http.prepare_content("application/json")
 	luci.http.write_json({ ok = not out:find('"error"', 1, true), latency = math.floor(latency) })
+end
+
+function action_volume()
+	local sys = require "luci.sys"
+	local cfg = read_conf()
+	local client = luci.http.formvalue("client") or ""
+	local vol = tonumber(luci.http.formvalue("volume"))
+	local muted = luci.http.formvalue("muted") == "1"
+	if not client:match("^[%w:_%-]+$") then
+		luci.http.prepare_content("application/json")
+		luci.http.write_json({ ok = false, error = "bad client" })
+		return
+	end
+	if not vol or vol < 0 then vol = 0 end
+	if vol > 100 then vol = 100 end
+	local body = string.format('{"id":1,"jsonrpc":"2.0","method":"Client.SetVolume","params":{"id":"%s","volume":{"percent":%d,"muted":%s}}}', client, math.floor(vol), muted and "true" or "false")
+	local cmd = "curl -s --max-time 2 -H 'Content-Type: application/json' -d '" .. body:gsub("'", "'\\''") .. "' http://127.0.0.1:" .. cfg.http_port .. "/jsonrpc 2>/dev/null"
+	local out = sys.exec(cmd) or ""
+	luci.http.prepare_content("application/json")
+	luci.http.write_json({ ok = not out:find('"error"', 1, true), volume = math.floor(vol), muted = muted })
 end
 
 function action_ctl()

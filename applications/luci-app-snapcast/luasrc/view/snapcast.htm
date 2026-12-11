@@ -37,9 +37,10 @@
 			<th class="cbi-section-table-cell">IP</th>
 			<th class="cbi-section-table-cell">延迟</th>
 			<th class="cbi-section-table-cell">设置延迟</th>
-			<th class="cbi-section-table-cell">音量</th>
+			<th class="cbi-section-table-cell">声音</th>
+			<th class="cbi-section-table-cell">设置音量</th>
 		</tr>
-		<tr><td colspan="5">暂无客户端</td></tr>
+		<tr><td colspan="6">暂无客户端</td></tr>
 	</table>
 </div>
 
@@ -73,6 +74,13 @@ function scSetLatency(id, val){
 	x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
 	x.onreadystatechange = function(){ if(x.readyState===4) setTimeout(scLoad,700); };
 	x.send('client='+encodeURIComponent(id)+'&latency='+encodeURIComponent(val));
+}
+function scSetVolume(id, val, muted){
+	var x = new XMLHttpRequest();
+	x.open('POST','<%=url("admin/services/snapcast/volume")%>',true);
+	x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
+	x.onreadystatechange = function(){ if(x.readyState===4) setTimeout(scLoad,700); };
+	x.send('client='+encodeURIComponent(id)+'&volume='+encodeURIComponent(val)+'&muted='+(muted?'1':'0'));
 }
 function scLoad(){
 	if(document.hidden) return;
@@ -114,6 +122,19 @@ function scLoad(){
 			btn.onclick = (function(id, el){ return function(){ scSetLatency(id, el.value); }; })(c.id, inp);
 			tdSet.appendChild(inp); tdSet.appendChild(btn);
 			tr.insertCell(4).textContent = (c.muted ? '静音' : c.volume + '%');
+			var tdVol = tr.insertCell(5);
+			var vin = document.createElement('input');
+			vin.type = 'number'; vin.min = 0; vin.max = 100; vin.step = 1;
+			vin.value = c.volume || 0; vin.style.width = '60px';
+			var mute = document.createElement('input');
+			mute.type = 'checkbox'; mute.checked = !!c.muted; mute.style.marginLeft = '6px';
+			var vbtn = document.createElement('button');
+			vbtn.type = 'button'; vbtn.className = 'cbi-button'; vbtn.textContent = '设置';
+			vbtn.style.marginLeft = '6px';
+			vbtn.onclick = (function(id, el, me){ return function(){ scSetVolume(id, el.value, me.checked); }; })(c.id, vin, mute);
+			tdVol.appendChild(vin);
+			tdVol.appendChild(mute);
+			tdVol.appendChild(vbtn);
 		}
 	};
 	x.send();
