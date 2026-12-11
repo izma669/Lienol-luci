@@ -22,8 +22,18 @@
 			<input id="sc_buffer" style="width:80px;" /> ms
 		</div>
 		<div style="margin-bottom:8px;color:#888;font-size:12px;">
-			音频源固定为 alsa://?name=camilla&amp;device=hw:Loopback,0,0，采样 48000:16:2
+			每条流固定一个采样格式；源路径为 FIFO 路径，例如 /tmp/snapfifo44。
 		</div>
+		<table class="cbi-section-table" id="sc_streams_list" style="margin-bottom:8px;">
+			<tr class="cbi-section-table-titles">
+				<th class="cbi-section-table-cell">流名称</th>
+				<th class="cbi-section-table-cell">源路径</th>
+				<th class="cbi-section-table-cell">采样率</th>
+				<th class="cbi-section-table-cell">编码</th>
+				<th class="cbi-section-table-cell">操作</th>
+			</tr>
+		</table>
+		<button type="button" class="cbi-button" onclick="scAddStream()">添加流</button>
 		<button type="button" class="cbi-button cbi-button-apply" onclick="scSave()">保存设置并重启</button>
 		<span id="sc_save_msg" style="margin-left:10px;color:#666;"></span>
 	</div>
@@ -45,6 +55,7 @@
 </div>
 
 <script type="text/javascript">
+var scStreamsSeeded=false;
 function scCtl(op){
 	var x = new XMLHttpRequest();
 	x.open('POST','<%=url("admin/services/snapcast/ctl")%>',true);
@@ -52,11 +63,45 @@ function scCtl(op){
 	x.onreadystatechange = function(){ if(x.readyState===4) setTimeout(scLoad,800); };
 	x.send('op='+encodeURIComponent(op));
 }
+function scStreamFormats(){
+	return ['44100:16:2','48000:16:2','96000:16:2'];
+}
+function scAddStreamRow(s){
+	var tb=document.getElementById('sc_streams_list');
+	if(!tb) return;
+	var tr=tb.insertRow(-1);
+	function input(cls,val,ph,w){
+		var t=document.createElement('input'); t.className=cls; t.value=val||''; if(ph)t.placeholder=ph; t.style.width=w; tr.insertCell(-1).appendChild(t); return t;
+	}
+	input('sc-sname', s && s.name || 'camilla', 'camilla44', '110px');
+	input('sc-spath', s && s.path || '/tmp/snapfifo', '/tmp/snapfifo44', '180px');
+	var td=tr.insertCell(-1), sel=document.createElement('select'); sel.className='sc-sfmt';
+	var fmts=scStreamFormats();
+	for(var i=0;i<fmts.length;i++){var o=document.createElement('option');o.value=fmts[i];o.textContent=fmts[i];if(s&&s.format===fmts[i])o.selected=true;sel.appendChild(o);} td.appendChild(sel);
+	var td2=tr.insertCell(-1), cs=document.createElement('select'); cs.className='sc-scodec';
+	var codecs=['pcm','flac','ogg','opus'];
+	for(var j=0;j<codecs.length;j++){var o2=document.createElement('option');o2.value=codecs[j];o2.textContent=codecs[j].toUpperCase();if((s&&s.codec===codecs[j])||(!s&&j===0))o2.selected=true;cs.appendChild(o2);} td2.appendChild(cs);
+	var td3=tr.insertCell(-1), b=document.createElement('button'); b.type='button'; b.className='cbi-button cbi-button-reset'; b.textContent='删除'; b.onclick=function(){tb.deleteRow(tr.rowIndex);}; td3.appendChild(b);
+}
+function scCollectStreams(){
+	var tb=document.getElementById('sc_streams_list'), out=[];
+	for(var i=1;i<tb.rows.length;i++){
+		var r=tb.rows[i];
+		var n=r.querySelector('.sc-sname'), p=r.querySelector('.sc-spath');
+		var f=r.querySelector('.sc-sfmt'), c=r.querySelector('.sc-scodec');
+		if(!n||!p||!f||!c) continue;
+		if(!n.value && !p.value) continue;
+		out.push({name:n.value,path:p.value,format:f.value,codec:c.value});
+	}
+	return out;
+}
+function scAddStream(){ scAddStreamRow(null); }
 function scSave(){
 	var body = 'port=' + encodeURIComponent(document.getElementById('sc_port').value) +
 		'&http_port=' + encodeURIComponent(document.getElementById('sc_http_port').value) +
 		'&codec=' + encodeURIComponent(document.getElementById('sc_codec').value) +
-		'&buffer=' + encodeURIComponent(document.getElementById('sc_buffer').value);
+		'&buffer=' + encodeURIComponent(document.getElementById('sc_buffer').value) +
+		'&streams=' + encodeURIComponent(JSON.stringify(scCollectStreams()));
 	var x = new XMLHttpRequest();
 	x.open('POST','<%=url("admin/services/snapcast/save")%>',true);
 	x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
@@ -64,6 +109,7 @@ function scSave(){
 		if(x.readyState!==4) return;
 		var m=document.getElementById('sc_save_msg');
 		try { var r=JSON.parse(x.responseText); m.textContent = r.ok ? '已保存并重启' : '失败'; } catch(e) { m.textContent='失败'; }
+		scStreamsSeeded=false;
 		setTimeout(scLoad,1500);
 	};
 	x.send(body);
@@ -99,11 +145,17 @@ function scLoad(){
 		if(he) he.value = r.http_port || '1780';
 		if(ce) ce.value = r.codec || 'flac';
 		if(be) be.value = r.buffer || '1000';
+		if(!scStreamsSeeded && r.config_streams){
+			var stb=document.getElementById('sc_streams_list');
+			while(stb.rows.length > 1) stb.deleteRow(-1);
+			for(var si=0;si<r.config_streams.length;si++) scAddStreamRow(r.config_streams[si]);
+			scStreamsSeeded=true;
+		}
 		var tb = document.getElementById('sc_clients');
 		while(tb.rows.length > 1) tb.deleteRow(-1);
 		var cl = r.clients || [];
 		if(!cl.length){
-			var tr=tb.insertRow(-1); var td=tr.insertCell(0); td.colSpan=5; td.textContent='暂无客户端';
+			var tr=tb.insertRow(-1); var td=tr.insertCell(0); td.colSpan=6; td.textContent='暂无客户端';
 			return;
 		}
 		for(var i=0;i<cl.length;i++){
