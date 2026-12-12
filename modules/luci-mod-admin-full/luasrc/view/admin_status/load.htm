@@ -5,7 +5,7 @@
 
 <%+header%>
 
-<script type="text/javascript" src="<%=resource%>/cbi.js"></script>
+<script type="text/javascript" src="<%=resource%>/cbi.js?v=git-b0b791c"></script>
 <script type="text/javascript">//<![CDATA[
 	var bwxhr = new XHR();
 
@@ -129,9 +129,10 @@
 				label_scale.innerHTML = String.format('<%:(%d minute window, %d second interval)%>', data_wanted / 60, 3);
 
 				/* render datasets, start update interval */
-				XHR.poll(3, '<%=build_url("admin/status/realtime/load_status")%>', null,
-					function(x, data)
-					{
+				var loadUrl = '<%=build_url("admin/status/realtime/load_status")%>';
+				var loadTimer = null, loadMs = 3000, loadPaused = false;
+				function loadUpdate(x, data)
+				{
 						var data_max   = 0;
 						var data_scale = 0;
 
@@ -235,14 +236,31 @@
 						label_01_peak.innerHTML = (data_01_peak / 100).toFixed(2);
 						label_05_peak.innerHTML = (data_05_peak / 100).toFixed(2);
 						label_15_peak.innerHTML = (data_15_peak / 100).toFixed(2);
-					}
-				);
+				}
+				function loadSchedule(){ clearTimeout(loadTimer); if(!loadPaused) loadTimer=setTimeout(loadTick, loadMs); }
+				function loadTick(){ if(loadPaused) return; XHR.get(loadUrl, null, function(x,data){ loadUpdate(x,data); loadSchedule(); }); }
+				function loadStart(){ loadPaused=false; clearTimeout(loadTimer); loadTick(); }
+				function loadStop(){ loadPaused=true; clearTimeout(loadTimer); }
 			}
 		}, 1000
 	);
+window.addEventListener('DOMContentLoaded', function(){
+	var rf=document.getElementById('load_refresh'), st=document.getElementById('load_stop'), iv=document.getElementById('load_interval'), lab=document.getElementById('load_state');
+	if(iv) loadMs=parseInt(iv.value,10)||3000;
+	if(rf) rf.onclick=function(){ loadStart(); if(lab) lab.textContent='自动刷新'; };
+	if(st) st.onclick=function(){ loadStop(); if(lab) lab.textContent='已停止'; };
+	if(iv) iv.onchange=function(){ loadMs=parseInt(this.value,10)||3000; if(!loadPaused) loadStart(); };
+	loadStart();
+});
 //]]></script>
 
-<h2 name="content"><%:Realtime Load%></h2>
+<h2 name="content" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><%:Realtime Load%>
+<span style="margin-left:auto;display:flex;align-items:center;gap:6px;font-size:12px;">
+<button type="button" class="cbi-button" id="load_refresh">刷新</button>
+<button type="button" class="cbi-button" id="load_stop">停止</button>
+<select id="load_interval" style="height:26px;"><option value="2000">2 秒</option><option value="5000" selected>5 秒</option></select>
+<span id="load_state" style="color:#888;">自动刷新</span>
+</span></h2>
 
 <embed id="bwsvg" style="width:100%; height:300px; border:1px solid #000000; background-color:#FFFFFF" src="<%=resource%>/load.svg" />
 <div style="text-align:right"><small id="scale">-</small></div>
