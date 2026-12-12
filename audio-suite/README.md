@@ -70,6 +70,8 @@ with `owntone/fifo.c`, rebuild, and make sure the init script also writes
 - The hardware volume guard only changes the USB PCM mixer.
 - Owntone's software volume uses `owntone_vol`; keep `Local Audio Output`
   selected together with the `snapcast` FIFO output.
+- The scheduled playlist daemon lives with Owntone (`owntone-playsched`), not
+  with the audio mixer. Its schedule keys are `ps1..ps4` in `/etc/config/owntone`.
 - No router binaries or credentials are stored in this repository. The only
   prebuilt files are the big-endian Snapclient/musl bundle under
   `snapcast/snapclient-package/files/mips-be/`.

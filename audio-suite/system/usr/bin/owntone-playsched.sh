@@ -1,8 +1,8 @@
 #!/bin/sh
 # Scheduled playlist runner. Runs in the audiomix service.
 API=http://127.0.0.1:3689
-cfg() { uci -q get "audiomix.@audiomix[0].$1"; }
-state=/var/run/audiomix-playstate
+cfg() { uci -q get "owntone.@owntone[0].$1"; }
+state=/var/run/owntone-playstate
 
 stop_play() { curl -s -m 5 -X PUT "$API/api/player/stop" >/dev/null 2>&1; }
 clear_queue() { curl -s -m 5 -X PUT "$API/api/queue/clear" >/dev/null 2>&1; }

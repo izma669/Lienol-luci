@@ -615,12 +615,12 @@ end
 local plsched = s:taboption("playlist", DummyValue, "_playlist_sched", "")
 plsched.rawhtml = true
 function plsched.cfgvalue(self, section)
-	local f = io.open("/usr/share/audiomix/playlist.html", "r")
+	local f = io.open("/usr/share/owntone/playlist.html", "r")
 	local html = f and f:read("*a") or ""
 	if f then f:close() end
 	local u = require("luci.model.uci").cursor()
 	local function g(k, d)
-		local v = u:get("audiomix", "main", k)
+		local v = u:get("owntone", "@owntone[0]", k)
 		if v == nil or v == "" then return d end
 		return v
 	end

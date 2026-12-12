@@ -20,6 +20,7 @@ function index()
     entry({"admin", "nas", "owntone", "browse_dir"}, call("action_browse_dir")).leaf = true
     entry({"admin", "nas", "owntone", "get_softvol"}, call("action_get_softvol")).leaf = true
     entry({"admin", "nas", "owntone", "set_softvol"}, call("action_set_softvol")).leaf = true
+    entry({"admin", "nas", "owntone", "playlist"}, call("action_playlist")).leaf = true
 end
 
 -- 读取 OwnTone 日志末尾（和「日志查看」用的是同一份日志）
@@ -927,4 +928,22 @@ function action_browse_dir()
         parent  = parent,
         dirs    = dirs
     })
+end
+
+function action_playlist()
+    local uci = require("luci.model.uci").cursor()
+    local sid = nil
+    uci:foreach("owntone", "owntone", function(s) sid = s[".name"] end)
+    if not sid then return end
+    local keys = { "en", "time", "days", "mdays", "list", "noautoplay" }
+    for i = 1, 4 do
+        for _, k in ipairs(keys) do
+            local f = "ps" .. i .. "_" .. k
+            local v = luci.http.formvalue(f)
+            if v ~= nil then uci:set("owntone", sid, f, v) end
+        end
+    end
+    uci:commit("owntone")
+    luci.http.prepare_content("application/json")
+    luci.http.write_json({ ok = true })
 end

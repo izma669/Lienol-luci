@@ -40,7 +40,7 @@
     }
     var body=Object.keys(p).map(function(k){return encodeURIComponent(k)+'='+encodeURIComponent(p[k]);}).join('&');
     var st=document.getElementById('ps_status');if(st)st.textContent='提交中…';
-    var x=new XMLHttpRequest();x.open('POST','/cgi-bin/luci/admin/services/audiomix/playlist',true);x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
+    var x=new XMLHttpRequest();x.open('POST','/cgi-bin/luci/admin/nas/owntone/playlist',true);x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
     x.onreadystatechange=function(){if(x.readyState!==4)return;if(st)st.textContent=(x.status===200?'已应用':'失败');};
     x.send(body);
   };

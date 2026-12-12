@@ -8,7 +8,6 @@ function index()
 	entry({"admin", "services", "audiomix", "volstatus"}, call("action_volstatus")).leaf = true
 	entry({"admin", "services", "audiomix", "volume"}, call("action_volume")).leaf = true
 	entry({"admin", "services", "audiomix", "schedule"}, call("action_schedule")).leaf = true
-	entry({"admin", "services", "audiomix", "playlist"}, call("action_playlist")).leaf = true
 end
 
 function action_apply()
@@ -102,21 +101,6 @@ function action_schedule()
 	for _, f in ipairs(fields) do
 		local v = luci.http.formvalue(f)
 		if v ~= nil then uci:set("audiomix", "main", map[f], v) end
-	end
-	uci:commit("audiomix")
-	luci.http.prepare_content("application/json")
-	luci.http.write_json({ ok = true })
-end
-
-function action_playlist()
-	local uci = require("luci.model.uci").cursor()
-	local keys = { "en", "time", "days", "mdays", "list", "noautoplay" }
-	for i = 1, 4 do
-		for _, k in ipairs(keys) do
-			local f = "ps" .. i .. "_" .. k
-			local v = luci.http.formvalue(f)
-			if v ~= nil then uci:set("audiomix", "main", f, v) end
-		end
 	end
 	uci:commit("audiomix")
 	luci.http.prepare_content("application/json")
