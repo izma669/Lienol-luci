@@ -1,0 +1,32 @@
+defaults.pcm.dmix.rate 44100
+defaults.pcm.dmix.format S16_LE
+
+pcm.!default {
+    type plug
+    slave.pcm "dmix_usb"
+}
+
+pcm.dmix_usb {
+    type dmix
+    ipc_key 2048
+    ipc_perm 0666
+    slave {
+        pcm "hw:audio,0"
+        rate 44100
+        format S16_LE
+        period_size 1024
+        buffer_size 16384
+    }
+    bindings { 0 0 1 1 }
+}
+
+pcm.owntone_vol {
+    type softvol
+    slave.pcm "dmix_usb"
+    control { name "owntone_vol"; card audio }
+}
+
+pcm.in_airplay { type plug; slave.pcm "dmix_usb" }
+pcm.in_gmrender { type plug; slave.pcm "dmix_usb" }
+
+ctl.!default { type hw; card audio }

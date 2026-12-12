@@ -1,0 +1,56 @@
+<div style="margin:4px 0 12px 0;padding:8px 10px;border:1px solid #cfe3f7;background:#f6fbff;border-radius:4px;font-size:12px;color:#555;line-height:1.7;">
+  <b>硬件音量守护</b>：只控制 USB 声卡的 PCM 硬件音量，不碰 Owntone 软件音量。开机和声卡重插后先压到安全音量，其余时间按时段锁定。
+  <div style="margin-top:6px;display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
+    <label style="display:flex;align-items:center;gap:5px;font-weight:bold;color:#333;">
+      <input type="checkbox" id="vg_enabled"> 启用守护
+    </label>
+    <label style="display:flex;align-items:center;gap:5px;color:#333;">
+      <input type="checkbox" id="sv_enabled"> 重启后先压到
+    </label>
+    <select id="sv_volume" style="width:62px;height:26px;border:1px solid #ccc;border-radius:3px;"></select>
+  </div>
+</div>
+<div id="vg_rows"></div>
+<button type="button" class="cbi-button cbi-button-apply" onclick="audiomixApplySchedule()">应用音量守护设置</button>
+<div id="vg_status" style="color:#666;font-size:12px;margin-top:6px;"></div>
+<script type="text/javascript">
+(function(){
+  var TIMES=[''];
+  for(var h=0;h<24;h++) for(var m=0;m<60;m+=10) TIMES.push((h<10?'0':'')+h+':'+(m<10?'0':'')+m);
+  var VOLS=[]; for(var v=0;v<=100;v++) VOLS.push(v);
+  var DAYS=['一','二','三','四','五','六','日'];
+  function opts(arr, fmt){ return arr.map(function(x){ return '<option value="'+x+'">'+(x===''?'(未设置)':fmt(x))+'</option>'; }).join(''); }
+  function row(i){
+    var h='<div style="display:flex;align-items:center;gap:8px;white-space:nowrap;overflow-x:auto;margin-bottom:8px;padding-bottom:8px;border-bottom:1px dashed #eee;font-size:13px;">';
+    h+='<label style="display:flex;align-items:center;gap:4px;font-weight:bold;min-width:96px;"><input type="checkbox" id="vg'+i+'_en"> 时段 '+i+'</label>';
+    h+='<span style="color:#666;font-size:12px;">开始</span><select id="vg'+i+'_start" style="width:86px;height:26px;">'+opts(TIMES,function(x){return x;})+'</select>';
+    h+='<span style="color:#666;font-size:12px;">结束</span><select id="vg'+i+'_end" style="width:86px;height:26px;">'+opts(TIMES,function(x){return x;})+'</select>';
+    h+='<span style="color:#666;font-size:12px;">日期</span><span style="display:flex;gap:4px;align-items:center;">';
+    for(var d=1;d<=7;d++) h+='<label style="display:flex;align-items:center;gap:1px;"><input type="checkbox" id="vg'+i+'_d'+d+'">'+DAYS[d-1]+'</label>';
+    h+='</span><span style="color:#666;font-size:12px;">音量</span><select id="vg'+i+'_volume" style="width:66px;height:26px;">'+opts(VOLS,function(x){return x+'%';})+'</select></div>';
+    return h;
+  }
+  var box=document.getElementById('vg_rows'); if(box) box.innerHTML=row(1)+row(2)+row(3)+row(4);
+  var sv=document.getElementById('sv_volume'); if(sv) sv.innerHTML=opts(VOLS,function(x){return x+'%';});
+  function setSel(id,val){var e=document.getElementById(id); if(!e)return; for(var i=0;i<e.options.length;i++)if(e.options[i].value===String(val)){e.selectedIndex=i;return;}}
+  function chk(id,on){var e=document.getElementById(id); if(e)e.checked=!!on;}
+  function refresh(){
+    var x=new XMLHttpRequest(); x.open('GET','/cgi-bin/luci/admin/services/audiomix/schedule/status',true);
+    x.onreadystatechange=function(){ if(x.readyState!==4||x.status!==200)return; var r; try{r=JSON.parse(x.responseText);}catch(e){return;}
+      chk('vg_enabled',r.enabled==='1'); chk('sv_enabled',r.safe_enabled==='1'); setSel('sv_volume',r.safe_volume);
+      (r.slots||[]).forEach(function(s){var i=s.i; chk('vg'+i+'_en',s.en==='1'); setSel('vg'+i+'_start',s.start||''); setSel('vg'+i+'_end',s.end||''); setSel('vg'+i+'_volume',s.volume); (s.days||'').split(',').forEach(function(d){if(d)chk('vg'+i+'_d'+d,true);});});
+    }; x.send();
+  }
+  window.audiomixApplySchedule=function(){
+    var p={enabled:document.getElementById('vg_enabled').checked?'1':'0',safe_enabled:document.getElementById('sv_enabled').checked?'1':'0',safe_volume:document.getElementById('sv_volume').value};
+    for(var i=1;i<=4;i++){ p['vg'+i+'_en']=document.getElementById('vg'+i+'_en').checked?'1':'0'; p['vg'+i+'_start']=document.getElementById('vg'+i+'_start').value; p['vg'+i+'_end']=document.getElementById('vg'+i+'_end').value; p['vg'+i+'_volume']=document.getElementById('vg'+i+'_volume').value; var ds=[]; for(var d=1;d<=7;d++)if(document.getElementById('vg'+i+'_d'+d).checked)ds.push(d); p['vg'+i+'_days']=ds.join(','); }
+    var body=Object.keys(p).map(function(k){return encodeURIComponent(k)+'='+encodeURIComponent(p[k]);}).join('&');
+    var st=document.getElementById('vg_status'); if(st)st.textContent='提交中…';
+    var x=new XMLHttpRequest(); x.open('POST','/cgi-bin/luci/admin/services/audiomix/schedule',true); x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
+    x.onreadystatechange=function(){ if(x.readyState!==4)return; if(st)st.textContent=(x.status===200?'已应用':'失败'); };
+    x.send(body);
+  };
+  var INIT=__INIT__;
+  (function(){ chk('vg_enabled',INIT.enabled==='1'); chk('sv_enabled',INIT.safe_enabled==='1'); setSel('sv_volume',INIT.safe_volume); (INIT.slots||[]).forEach(function(x){var i=x.i; chk('vg'+i+'_en',x.en==='1'); setSel('vg'+i+'_start',x.start||''); setSel('vg'+i+'_end',x.end||''); setSel('vg'+i+'_volume',x.volume); (x.days||'').split(',').forEach(function(d){if(d)chk('vg'+i+'_d'+d,true);});}); })();
+})();
+</script>

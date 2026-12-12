@@ -1,0 +1,43 @@
+<%#
+ Copyright 2008 Steven Barth <steven@midlink.org>
+ Copyright 2008 Jo-Philipp Wich <jow@openwrt.org>
+ Copyright 2012 David Menting <david@nut-bolt.nl>
+ Licensed to the public under the Apache License 2.0.
+-%>
+
+<%
+	local ver = require "luci.version"
+	local disp = require "luci.dispatcher"
+	local request  = disp.context.path
+	local category = request[1]
+	local tree = disp.node()
+	local categories = disp.node_childs(tree)
+%>
+   <footer>
+    <a href="https://github.com/lienol/openwrt-luci">Powered by <%= ver.luciname %> (<%= ver.luciversion %>)</a> / <%= ver.distversion %>
+    <% if #categories > 1 then %>
+     <ul class="breadcrumb pull-right" id="modemenu">
+	    <% for i, r in ipairs(categories) do %>
+		    <li<% if request[1] == r then %> class="active"<%end%>><a href="<%=controller%>/<%=r%>/"><%=striptags(translate(tree.nodes[r].title))%></a> <span class="divider">|</span></li>
+	    <% end %>
+     </ul>
+    <% end %>
+   </footer>
+   </div>
+  </div>
+ <!-- gmediarender tabs below header -->
+<script type="text/javascript">
+(function(){
+    if (location.pathname.indexOf('/gmediarender') < 0) return;
+    var main = document.getElementById('maincontent');
+    if (!main) return;
+    var tabs = main.querySelector('ul.tabs');
+    var h2 = main.querySelector('h2');
+    if (!tabs || !h2) return;
+    var fs0 = main.querySelector('fieldset.cbi-section');
+    if (fs0 && fs0.parentNode) { fs0.parentNode.insertBefore(tabs, fs0.nextSibling); return; }
+})();
+</script>
+ </body>
+</html>
+
