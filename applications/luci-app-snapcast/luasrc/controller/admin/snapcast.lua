@@ -6,6 +6,7 @@ function index()
 	entry({"admin", "services", "snapcast", "save"}, call("action_save")).leaf = true
 	entry({"admin", "services", "snapcast", "latency"}, call("action_latency")).leaf = true
 	entry({"admin", "services", "snapcast", "volume"}, call("action_volume")).leaf = true
+	entry({"admin", "services", "snapcast", "pingclient"}, call("action_pingclient")).leaf = true
 	entry({"admin", "services", "snapcast", "ctl"}, call("action_ctl")).leaf = true
 end
 
@@ -120,6 +121,8 @@ function action_status()
 						id = c.id or "",
 						name = c.host and c.host.name or "",
 						ip = c.host and c.host.ip or "",
+						version = c.snapclient and c.snapclient.version or "",
+						os = c.host and c.host.os or "",
 						latency = c.config and c.config.latency or 0,
 						volume = c.config and c.config.volume and c.config.volume.percent or 0,
 						muted = c.config and c.config.volume and c.config.volume.muted or false,
@@ -218,6 +221,20 @@ function action_volume()
 	local out = sys.exec(cmd) or ""
 	luci.http.prepare_content("application/json")
 	luci.http.write_json({ ok = not out:find('"error"', 1, true), volume = math.floor(vol), muted = muted })
+end
+
+function action_pingclient()
+	local ip = luci.http.formvalue("ip") or ""
+	if not ip:match("^%d+%.%d+%.%d+%.%d+$") then
+		luci.http.prepare_content("application/json")
+		luci.http.write_json({ ok = false, rtt = "-", loss = "-" })
+		return
+	end
+	local out = luci.sys.exec("ping -c 1 -W 1 " .. ip .. " 2>/dev/null") or ""
+	local rtt = out:match("time=([%d%.]+)") or "-"
+	local loss = out:match("(%d+)%% packet loss") or "100"
+	luci.http.prepare_content("application/json")
+	luci.http.write_json({ ok = rtt ~= "-", rtt = rtt, loss = loss, ip = ip })
 end
 
 function action_ctl()

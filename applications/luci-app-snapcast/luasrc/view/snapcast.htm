@@ -3,6 +3,9 @@
 
 <div class="cbi-section">
 	<div id="sc_status" style="margin-bottom:10px;color:#666;">加载中…</div>
+	<div style="margin-bottom:12px;">
+		<a id="sc_snapweb" class="cbi-button cbi-button-apply" href="http://192.168.0.254:1780/" target="_blank" rel="noopener">打开 Snapweb</a>
+	</div>
 	<div style="margin-bottom:12px;padding:10px;background:#f7f7f7;border:1px solid #ddd;">
 		<div style="margin-bottom:8px;">
 			<label style="display:inline-block;width:100px;">流端口</label>
@@ -45,12 +48,14 @@
 		<tr class="cbi-section-table-titles">
 			<th class="cbi-section-table-cell">客户端</th>
 			<th class="cbi-section-table-cell">IP</th>
+			<th class="cbi-section-table-cell">版本</th>
+			<th class="cbi-section-table-cell">网络 PING</th>
 			<th class="cbi-section-table-cell">延迟</th>
 			<th class="cbi-section-table-cell">设置延迟</th>
 			<th class="cbi-section-table-cell">声音</th>
 			<th class="cbi-section-table-cell">设置音量</th>
 		</tr>
-		<tr><td colspan="6">暂无客户端</td></tr>
+		<tr><td colspan="8">暂无客户端</td></tr>
 	</table>
 </div>
 
@@ -75,9 +80,14 @@ function scAddStreamRow(s){
 	}
 	input('sc-sname', s && s.name || 'camilla', 'camilla44', '110px');
 	input('sc-spath', s && s.path || '/tmp/snapfifo', '/tmp/snapfifo44', '180px');
-	var td=tr.insertCell(-1), sel=document.createElement('select'); sel.className='sc-sfmt';
-	var fmts=scStreamFormats();
-	for(var i=0;i<fmts.length;i++){var o=document.createElement('option');o.value=fmts[i];o.textContent=fmts[i];if(s&&s.format===fmts[i])o.selected=true;sel.appendChild(o);} td.appendChild(sel);
+	var td=tr.insertCell(-1);
+	var fmt=(s&&s.format)||'44100:16:2';
+	var fmtText=document.createElement('span');
+	fmtText.className='sc-sfmt-text'; fmtText.textContent=fmt;
+	td.appendChild(fmtText);
+	var fmtHidden=document.createElement('input');
+	fmtHidden.type='hidden'; fmtHidden.className='sc-sfmt'; fmtHidden.value=fmt;
+	td.appendChild(fmtHidden);
 	var td2=tr.insertCell(-1), cs=document.createElement('select'); cs.className='sc-scodec';
 	var codecs=['pcm','flac','ogg','opus'];
 	for(var j=0;j<codecs.length;j++){var o2=document.createElement('option');o2.value=codecs[j];o2.textContent=codecs[j].toUpperCase();if((s&&s.codec===codecs[j])||(!s&&j===0))o2.selected=true;cs.appendChild(o2);} td2.appendChild(cs);
@@ -128,6 +138,17 @@ function scSetVolume(id, val, muted){
 	x.onreadystatechange = function(){ if(x.readyState===4) setTimeout(scLoad,700); };
 	x.send('client='+encodeURIComponent(id)+'&volume='+encodeURIComponent(val)+'&muted='+(muted?'1':'0'));
 }
+function scPing(ip, id){
+	var x = new XMLHttpRequest();
+	x.open('GET','<%=url("admin/services/snapcast/pingclient")%>?ip='+encodeURIComponent(ip)+'&_='+Date.now(),true);
+	x.onreadystatechange = function(){
+		if(x.readyState!==4) return;
+		var e=document.getElementById(id); if(!e) return;
+		try { var r=JSON.parse(x.responseText); e.textContent=(r.rtt!=='-' ? r.rtt+' ms' : '超时'); }
+		catch(err){ e.textContent='-'; }
+	};
+	x.send();
+}
 function scLoad(){
 	if(document.hidden) return;
 	var x = new XMLHttpRequest();
@@ -145,25 +166,56 @@ function scLoad(){
 		if(he) he.value = r.http_port || '1780';
 		if(ce) ce.value = r.codec || 'flac';
 		if(be) be.value = r.buffer || '1000';
+		var sw = document.getElementById('sc_snapweb');
+		if(sw && r.http_port) sw.href = 'http://' + location.hostname + ':' + r.http_port + '/';
 		if(!scStreamsSeeded && r.config_streams){
 			var stb=document.getElementById('sc_streams_list');
 			while(stb.rows.length > 1) stb.deleteRow(-1);
 			for(var si=0;si<r.config_streams.length;si++) scAddStreamRow(r.config_streams[si]);
 			scStreamsSeeded=true;
 		}
+		if(r.config_streams){
+			var stb2=document.getElementById('sc_streams_list');
+			if(stb2){
+				for(var ri=1; ri<stb2.rows.length; ri++){
+					var row=stb2.rows[ri];
+					var nameEl=row.querySelector('.sc-sname');
+					var span=row.querySelector('.sc-sfmt-text');
+					var hidden=row.querySelector('.sc-sfmt');
+					if(!nameEl||!span||!hidden) continue;
+					for(var ci=0; ci<r.config_streams.length; ci++){
+						var cs=r.config_streams[ci];
+						if(cs.name===nameEl.value && cs.format){
+							span.textContent=cs.format;
+							hidden.value=cs.format;
+							break;
+						}
+					}
+				}
+			}
+		}
 		var tb = document.getElementById('sc_clients');
 		while(tb.rows.length > 1) tb.deleteRow(-1);
 		var cl = r.clients || [];
 		if(!cl.length){
-			var tr=tb.insertRow(-1); var td=tr.insertCell(0); td.colSpan=6; td.textContent='暂无客户端';
+			var tr=tb.insertRow(-1); var td=tr.insertCell(0); td.colSpan=8; td.textContent='暂无客户端';
 			return;
 		}
 		for(var i=0;i<cl.length;i++){
 			var c=cl[i], tr=tb.insertRow(-1);
 			tr.insertCell(0).textContent = c.name || '-';
 			tr.insertCell(1).textContent = c.ip || '-';
-			tr.insertCell(2).textContent = c.latency + ' ms';
-			var tdSet = tr.insertCell(3);
+			tr.insertCell(2).textContent = c.version || '-';
+			var tdPing = tr.insertCell(3);
+			var pv = document.createElement('span');
+			pv.id = 'sc_ping_' + i; pv.textContent = '-';
+			var pbtn = document.createElement('button');
+			pbtn.type = 'button'; pbtn.className = 'cbi-button'; pbtn.textContent = '测';
+			pbtn.style.marginLeft = '4px';
+			pbtn.onclick = (function(ip, id){ return function(){ scPing(ip, id); }; })(c.ip, pv.id);
+			tdPing.appendChild(pv); tdPing.appendChild(pbtn);
+			tr.insertCell(4).textContent = c.latency + ' ms';
+			var tdSet = tr.insertCell(5);
 			var inp = document.createElement('input');
 			inp.type = 'number'; inp.min = 0; inp.max = 5000; inp.step = 1;
 			inp.value = c.latency || 0;
@@ -173,8 +225,8 @@ function scLoad(){
 			btn.textContent = '设置'; btn.style.marginLeft = '6px';
 			btn.onclick = (function(id, el){ return function(){ scSetLatency(id, el.value); }; })(c.id, inp);
 			tdSet.appendChild(inp); tdSet.appendChild(btn);
-			tr.insertCell(4).textContent = (c.muted ? '静音' : c.volume + '%');
-			var tdVol = tr.insertCell(5);
+			tr.insertCell(6).textContent = (c.muted ? '静音' : c.volume + '%');
+			var tdVol = tr.insertCell(7);
 			var vin = document.createElement('input');
 			vin.type = 'number'; vin.min = 0; vin.max = 100; vin.step = 1;
 			vin.value = c.volume || 0; vin.style.width = '60px';
@@ -192,6 +244,6 @@ function scLoad(){
 	x.send();
 }
 scLoad();
-setInterval(scLoad, 15000);
+setInterval(scLoad, 3000);
 </script>
 <%+footer%>

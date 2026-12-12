@@ -9,18 +9,6 @@ local SERVER_NAME = {
 }
 
 function index()
-    entry({"admin", "services", "gmediarender", "playing"},
-          template("gmediarender/playing"), _("正在播放"), 0).dependent = true
-
-    entry({"admin", "services", "gmediarender", "cover"},
-          cbi("gmediarender_cover"), _("封面下载"), 60).dependent = true
-
-    entry({"admin", "services", "gmediarender", "lyrics"},
-          cbi("gmediarender_lyrics"), _("歌词下载"), 61).dependent = true
-
-    entry({"admin", "services", "gmediarender", "logs"},
-          template("gmediarender/logs"), _("日志查看"), 62).dependent = true
-
     entry({"admin", "services", "gmediarender", "lyric_state"},
           call("action_lyric_state")).leaf = true
 end
