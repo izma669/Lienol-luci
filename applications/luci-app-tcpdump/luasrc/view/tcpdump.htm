@@ -123,7 +123,7 @@ $Id$
 
 <hr />
 
-<script type="text/javascript" src="<%=resource%>/cbi.js"></script>
+<script type="text/javascript" src="<%=resource%>/cbi.js?v=1.0"></script>
 <script type="text/javascript">//<![CDATA[
 
 	var capture_active = false;
@@ -396,7 +396,38 @@ $Id$
 		if (content.length > 12000) content = content.substring(0, 12000) + '\n...';
 		var head = '协议: ' + s.proto + '\n源: ' + s.local + ':' + s.lport + '\n目标: ' + s.remote + ':' + s.rport +
 			'\n数据包: ' + s.count + ' 个 / ' + s.bytes + ' 字节\n捕获: ' + s.start + '\n结束: ' + s.end + '\n\n';
-		document.getElementById('tcpdump_detail').textContent = head + content;
+		document.getElementById('tcpdump_detail').textContent = head + content; if (typeof dfApply === 'function') dfApply();
+	}
+	var dfTerm = '', dfIdx = -1, dfMarks = [];
+	function dfEsc(x) { return x.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+	function dfApply() {
+		var pre = document.getElementById('tcpdump_detail');
+		var inp = document.getElementById('detail_find');
+		if (!pre || !inp) return;
+		var term = inp.value;
+		dfTerm = term; dfIdx = -1; dfMarks = [];
+		var raw = pre.textContent || '';
+		var cnt = document.getElementById('detail_find_count');
+		if (!term) { pre.textContent = raw; if (cnt) cnt.textContent = ''; return; }
+		var re = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+		var out = '', last = 0, m, n = 0;
+		while ((m = re.exec(raw)) !== null) {
+			out += dfEsc(raw.slice(last, m.index)) + '<mark class="dfmark">' + dfEsc(m[0]) + '</mark>';
+			last = m.index + m[0].length; n++;
+			if (m[0].length === 0) re.lastIndex++;
+		}
+		out += dfEsc(raw.slice(last));
+		pre.innerHTML = out;
+		dfMarks = pre.querySelectorAll('mark.dfmark');
+		if (cnt) cnt.textContent = n ? ('0/' + n) : '0/0';
+	}
+	function dfFind(dir) {
+		if (!dfMarks.length) return;
+		dfIdx = (dfIdx + dir + dfMarks.length) % dfMarks.length;
+		for (var i=0;i<dfMarks.length;i++) dfMarks[i].classList.remove('dfactive');
+		var el = dfMarks[dfIdx]; el.classList.add('dfactive'); el.scrollIntoView({block:'center'});
+		var cnt = document.getElementById('detail_find_count');
+		if (cnt) cnt.textContent = (dfIdx+1) + '/' + dfMarks.length;
 	}
 	function updateCountMsg() {
 		var fm = document.getElementById('filter_msg');
@@ -491,7 +522,7 @@ $Id$
 		var p = viewPackets[i];
 		var content = extractView(viewMode, p.payload || '', p.hex || '', p.info);
 		var head = '时间: ' + p.time + '\n协议: ' + p.proto + '\n源: ' + p.src + ':' + p.sport + '\n目的: ' + p.dst + ':' + p.dport + '\n信息: ' + p.info + '\n\n';
-		document.getElementById('tcpdump_detail').textContent = head + content;
+		document.getElementById('tcpdump_detail').textContent = head + content; if (typeof dfApply === 'function') dfApply();
 	}
 	function enableColResize(box, key) {
 		var table = box.querySelector('table');
@@ -557,8 +588,8 @@ $Id$
 	function renderPacketList() {
 		var box = document.getElementById('tcpdump_view_text');
 		if (!viewPackets.length) { box.textContent = '没有可显示的数据'; return; }
-		var h = '<style>#tcpdump_view_text table th{position:sticky;top:0;background:#fff;z-index:3;box-shadow:0 1px 0 #ddd;}' +
-			'#tcpdump_view_text table td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 6px;}#tcpdump_view_text table th{white-space:nowrap;border-right:1px solid #cfcfcf;}#tcpdump_view_text table td{border-right:1px solid #ececec;}.colrs{background:rgba(45,108,223,.10);}.colrs:hover{background:rgba(45,108,223,.30);}#tcpdump_view_text{overflow-y:scroll;scrollbar-gutter:stable;}#tcpdump_detail{overflow:auto;scrollbar-gutter:stable;}' +
+		var h = '<style>#tcpdump_view_text table{border-collapse:separate;border-spacing:0;}#tcpdump_view_text thead th{position:-webkit-sticky !important;position:sticky !important;top:0 !important;z-index:30 !important;background:#fff !important;box-shadow:0 1px 0 #ddd;}' +
+			'#tcpdump_view_text table td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 6px;}#tcpdump_view_text table th{white-space:nowrap;border-right:1px solid #cfcfcf;}#tcpdump_view_text table td{border-right:1px solid #ececec;}.colrs{background:rgba(45,108,223,.10);}.colrs:hover{background:rgba(45,108,223,.30);}#tcpdump_view_text{overflow-y:scroll;scrollbar-gutter:stable;}#tcpdump_detail{overflow:auto;scrollbar-gutter:stable;} mark.dfmark{background:#ffe066;color:#000;} mark.dfmark.dfactive{background:#ff9f1a;}' +
 			'#tcpdump_view_text tr.sel td{background:#b6d4fe !important;}</style>' +
 			'<table class="cbi-section-table" style="width:auto;table-layout:auto;">' +
 			'<colgroup><col><col><col><col><col><col><col><col><col><col><col><col></colgroup>' +
@@ -588,9 +619,9 @@ $Id$
 		}
 		var lw = Math.max(120, Math.min(280, Math.round(maxL * 7.2)));
 		var rw = Math.max(120, Math.min(280, Math.round(maxR * 7.2)));
-		var h = '<style>#tcpdump_view_text table th{position:sticky;top:0;background:#fff;z-index:3;box-shadow:0 1px 0 #ddd;}' +
+		var h = '<style>#tcpdump_view_text table{border-collapse:separate;border-spacing:0;}#tcpdump_view_text thead th{position:-webkit-sticky !important;position:sticky !important;top:0 !important;z-index:30 !important;background:#fff !important;box-shadow:0 1px 0 #ddd;}' +
 			'#tcpdump_view_text table td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 6px;}' +
-			'#tcpdump_view_text tr.sel td{background:#b6d4fe !important;}#tcpdump_view_text table{margin-right:auto;}#tcpdump_view_text table th{border-right:1px solid #cfcfcf;}#tcpdump_view_text table td{border-right:1px solid #ececec;}.colrs{background:rgba(45,108,223,.10);}.colrs:hover{background:rgba(45,108,223,.30);}#tcpdump_view_text{overflow-y:scroll;scrollbar-gutter:stable;}#tcpdump_detail{overflow:auto;scrollbar-gutter:stable;}' +
+			'#tcpdump_view_text tr.sel td{background:#b6d4fe !important;}#tcpdump_view_text table{margin-right:auto;}#tcpdump_view_text table th{border-right:1px solid #cfcfcf;}#tcpdump_view_text table td{border-right:1px solid #ececec;}.colrs{background:rgba(45,108,223,.10);}.colrs:hover{background:rgba(45,108,223,.30);}#tcpdump_view_text{overflow-y:scroll;scrollbar-gutter:stable;}#tcpdump_detail{overflow:auto;scrollbar-gutter:stable;} mark.dfmark{background:#ffe066;color:#000;} mark.dfmark.dfactive{background:#ff9f1a;}' +
 			'.dmbtn.active{background:#2d6cdf !important;color:#fff !important;border-color:#2d6cdf !important;}.viewbtn.active{background:#2d6cdf !important;color:#fff !important;border-color:#2d6cdf !important;}</style>' +
 			'<table class="cbi-section-table" style="width:auto;table-layout:auto;">' +
 			'<colgroup><col><col><col><col><col><col><col><col><col><col><col><col></colgroup>' +
@@ -810,19 +841,30 @@ $Id$
 			try {
 				var r = JSON.parse(x.responseText);
 				viewPackets = r.packets || [];
+				if (search) {
+					var q = search.toLowerCase();
+					viewPackets = viewPackets.filter(function(p) {
+						return ((p.payload || '') + ' ' + (p.hex || '')).toLowerCase().indexOf(q) >= 0;
+					});
+				}
 				buildSessions();
 				var mx = parseInt((document.getElementById('view_maxpkts') || {}).value, 10);
 				var cmp = (document.getElementById('view_pkt_cmp') || {}).value || 'gt';
 				if (mx > 0) viewSessions = viewSessions.filter(function(s) { return cmp === 'gt' ? (s.count > mx) : (s.count < mx); });
-				lastMatched = r.matched || 0;
+				lastMatched = search ? viewPackets.length : (r.matched || 0);
 				updateCountMsg();
+				if (search && !viewSessions.length) {
+					box.innerHTML = '<div style="padding:20px;color:#a00;">未找到匹配 “' + capEsc(search) + '” 的数据包（0 条）</div>';
+					var det = document.getElementById('tcpdump_detail'); if (det) det.textContent = '';
+					return;
+				}
 				if (viewSessions.length) renderPackets();
 				else box.textContent = r.text || r.error || '';
 			} catch(e) { box.textContent = '解析失败'; }
 		};
 		x.send('name=' + encodeURIComponent(cap_name) + '&mode=ascii&filter=' + encodeURIComponent(bpf) +
 			'&ip=' + encodeURIComponent(ip) + '&ip_dir=' + encodeURIComponent(ipDir) + '&port=' + encodeURIComponent(port) +
-			'&port_dir=' + encodeURIComponent(portDir) + '&ip_ex=' + encodeURIComponent(ipEx) + '&port_ex=' + encodeURIComponent(portEx) + '&search=' + encodeURIComponent(search) + '&limit=' + encodeURIComponent(limit) + '&tail=' + encodeURIComponent(tailMode));
+			'&port_dir=' + encodeURIComponent(portDir) + '&ip_ex=' + encodeURIComponent(ipEx) + '&port_ex=' + encodeURIComponent(portEx) + '&search=' + encodeURIComponent('') + '&limit=' + encodeURIComponent(limit) + '&tail=' + encodeURIComponent(tailMode));
 	}
 
 	function capture_get(type, cap_name) {
@@ -929,6 +971,13 @@ $Id$
 						<button type="button" class="cbi-button dmbtn" data-mode="strings" onclick="setViewMode('strings')">字符串</button>
 						<button type="button" class="cbi-button dmbtn" data-mode="cert" onclick="setViewMode('cert')">证书</button>
 					</span>
+				</span>
+				<span style="margin-left:14px;display:flex;align-items:center;gap:4px;">
+					<input id="detail_find" placeholder="详情查找" style="width:110px;font-size:12px;" onkeydown="if(event.key==='Enter'){dfApply();dfFind(1);}" />
+					<button type="button" class="cbi-button" onclick="dfApply();dfFind(1)">查找</button>
+					<button type="button" class="cbi-button" onclick="dfFind(-1)">上一个</button>
+					<button type="button" class="cbi-button" onclick="dfFind(1)">下一个</button>
+					<span id="detail_find_count" style="color:#555;"></span>
 				</span>
 			</div>
 			<pre id="tcpdump_detail" style="margin:0;padding:12px;overflow:auto;flex:1;font-size:13px;line-height:1.55;color:#111;background:#fff;font-family:Consolas,Menlo,Monaco,monospace;font-weight:500;"></pre>
