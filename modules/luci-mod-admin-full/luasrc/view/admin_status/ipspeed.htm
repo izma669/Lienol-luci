@@ -16,7 +16,9 @@
 
 <fieldset class="cbi-section">
 	<style>
-		#ipspeed_info .ipnum { display:inline-block; text-align:right; font-variant-numeric:tabular-nums; font-family:Consolas,"Courier New",monospace; }
+		#ipspeed_info { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px 22px; }
+	#ipspeed_info .ipstat { display:inline-flex; align-items:baseline; gap:5px; white-space:nowrap; }
+	#ipspeed_info .ipnum { display:inline-block; text-align:right; font-variant-numeric:tabular-nums; font-family:Consolas,"Courier New",monospace; }
 	#ipspeed_info .wdown, #ipspeed_info .wup { min-width:96px; }
 	#ipspeed_info .wpps { min-width:78px; }
 	#ipspeed_info .wconn { min-width:38px; }
@@ -285,12 +287,13 @@
 			markSort();
 			render();
 			var info = document.getElementById('ipspeed_info');
-			if (info) info.innerHTML = '合计：下行 <span class="ipnum wdown">' + fmt(r.total_down || 0) + '</span>' +
-				'，上行 <span class="ipnum wup">' + fmt(r.total_up || 0) + '</span>' +
-				'，包速率 <span class="ipnum wpps">' + fmtPps(r.total_pps || 0) + '</span>' +
-				'，LAN 连接数 <span class="ipnum wconn">' + (r.total_conns || 0) + '</span>' +
-				'　|　conntrack 表 <span class="ipnum wct">' + (r.ct_count || 0) + '/' + (r.ct_max || 0) + '</span>' +
-				'　|　间隔 ' + (r.interval || '?') + ' 秒';
+			if (info) info.innerHTML = '<span>合计：</span>' +
+				'<span class="ipstat">下行 <span class="ipnum wdown">' + fmt(r.total_down || 0) + '</span></span>' +
+				'<span class="ipstat">上行 <span class="ipnum wup">' + fmt(r.total_up || 0) + '</span></span>' +
+				'<span class="ipstat">包速率 <span class="ipnum wpps">' + fmtPps(r.total_pps || 0) + '</span></span>' +
+				'<span class="ipstat">LAN 连接数 <span class="ipnum wconn">' + (r.total_conns || 0) + '</span></span>' +
+				'<span class="ipstat">conntrack 表 <span class="ipnum wct">' + (r.ct_count || 0) + '/' + (r.ct_max || 0) + '</span></span>' +
+				'<span class="ipstat">间隔 ' + (r.interval || '?') + ' 秒</span>';
 		};
 		x.send();
 	}
