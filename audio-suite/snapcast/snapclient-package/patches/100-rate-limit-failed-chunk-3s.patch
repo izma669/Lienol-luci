@@ -1,0 +1,17 @@
+--- a/client/player/alsa_player.cpp
++++ b/client/player/alsa_player.cpp
+@@ -642,7 +642,13 @@
+         }
+         else
+         {
+-            LOG(INFO, LOG_TAG) << "Failed to get chunk\n";
++            static auto last_failed_log = std::chrono::steady_clock::time_point{};
++            auto now = std::chrono::steady_clock::now();
++            if (now - last_failed_log >= std::chrono::seconds(3))
++            {
++                LOG(INFO, LOG_TAG) << "Failed to get chunk\n";
++                last_failed_log = now;
++            }
+             while (active_ && !stream_->waitForChunk(100ms))
+             {
+                 static utils::logging::TimeConditional cond(2s);

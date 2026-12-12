@@ -17,7 +17,10 @@ Owntone also exports raw PCM through `/tmp/snapfifo` to Snapserver.
 ```text
 applications/luci-app-audiomix/   LuCI page + ALSA/hardware-volume/scheduler scripts
 applications/luci-app-gmediarender/ LuCI model/controller/views
+applications/luci-app-snapcast/   Snapcast server LuCI
+applications/luci-app-snapclient/ Snapcast client LuCI (endpoints only)
 owntone/fifo.c                    Patched Owntone 29.4 FIFO output
+snapcast/                         snapfifo helper sources + notes
 system/                           Router init scripts and ALSA example
 luci/owntone/                     Owntone LuCI model/controller/status view
 ```
@@ -56,8 +59,10 @@ buildroot as `applications/luci-app-audiomix` and
 
 ## Owntone raw FIFO
 
-Replace `src/outputs/fifo.c` with `owntone/fifo.c`, rebuild, and make sure the
-init script writes `/etc/owntone_fifo_format` and `/etc/owntone_source_rate`.
+`/etc/init.d/owntone` writes `raw` to `/etc/owntone_fifo_format` by default, so
+the FIFO exports native PCM at the source rate. Replace `src/outputs/fifo.c`
+with `owntone/fifo.c`, rebuild, and make sure the init script also writes
+`/etc/owntone_source_rate`.
 
 ## Notes
 
@@ -65,4 +70,6 @@ init script writes `/etc/owntone_fifo_format` and `/etc/owntone_source_rate`.
 - The hardware volume guard only changes the USB PCM mixer.
 - Owntone's software volume uses `owntone_vol`; keep `Local Audio Output`
   selected together with the `snapcast` FIFO output.
-- No compiled binaries or router credentials are stored in this repository.
+- No router binaries or credentials are stored in this repository. The only
+  prebuilt files are the big-endian Snapclient/musl bundle under
+  `snapcast/snapclient-package/files/mips-be/`.

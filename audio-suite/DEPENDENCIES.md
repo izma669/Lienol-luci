@@ -11,6 +11,7 @@
 | `shairport-sync-openssl` 3.2.2 | AirPlay receiver |
 | `gmediarender` | UPnP/DLNA renderer |
 | `snapserver` | Snapcast server |
+| `snapclient` 0.25 | Snapcast endpoint client (mips-be bundle included) |
 | `ffmpeg` / `ffprobe` | cover/lyrics metadata and embedding |
 | `sox` | optional test tone |
 
