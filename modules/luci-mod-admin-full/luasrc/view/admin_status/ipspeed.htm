@@ -188,6 +188,12 @@
 		if (bv) return -1;
 		return ip2num(a) - ip2num(b);
 	}
+	function fmtPps(n){
+		n = parseInt(n, 10) || 0;
+		if (n >= 1000000) return (n / 1000000).toFixed(2).replace(/\.?0+$/, '') + 'M pps';
+		if (n >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, '') + 'K pps';
+		return n + ' pps';
+	}
 	function fmt6(ip){
 		if (!ip || ip.indexOf(':') < 0) return ip;
 		var p = ip.split(':');
@@ -248,7 +254,7 @@
 			var ct = (typeof h.tcp === 'number') ? h.tcp : 0;
 			var cu = (typeof h.udp === 'number') ? h.udp : 0;
 			var ci = (typeof h.icmp === 'number') ? h.icmp : 0;
-			var pps = h.idle ? '—' : ((h.pps || 0) + ' pps');
+			var pps = h.idle ? '—' : fmtPps(h.pps || 0);
 			var link = '<a href="#" onclick=\'ipdShow(' + JSON.stringify(ip4) + ',' + JSON.stringify(ip6) + ');return false;\' style="text-decoration:none;">' +
 				cn + ' (' + ct + '/' + cu + '/' + ci + ')</a>';
 			html += '<tr' + style + '><td style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + ip4 + '</td>' +
@@ -275,7 +281,7 @@
 			render();
 			var info = document.getElementById('ipspeed_info');
 			if (info) info.innerHTML = '合计：下行 ' + fmt(r.total_down || 0) + '，上行 ' + fmt(r.total_up || 0) +
-				'，包速率 ' + (r.total_pps || 0) + ' pps，LAN 连接数 ' + (r.total_conns || 0) +
+				'，包速率 ' + fmtPps(r.total_pps || 0) + '，LAN 连接数 ' + (r.total_conns || 0) +
 				'　|　conntrack 表 ' + (r.ct_count || 0) + '/' + (r.ct_max || 0) +
 				'　|　间隔 ' + (r.interval || '?') + ' 秒';
 		};
