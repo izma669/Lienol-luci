@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 LUCI_TITLE:=LuCI audio mixer and hardware volume
-LUCI_DEPENDS:=+alsa-utils +curl
+LUCI_DEPENDS:=
 LUCI_PKGARCH:=all
 
 PKG_NAME:=luci-app-audiomix
