@@ -30,6 +30,13 @@ o:value("none", translate("完全不转换（直通 dmix，只支持所选采样
 o.default = "auto"
 o.rmempty = false
 o.description = translate("FIFO/Snapcast 路径始终不经过 ALSA，不受此项影响。选择“完全不转换”后，采样率或位深不一致的音源会无法打开设备。")
+o = s:taboption("output", DummyValue, "_dmxinfo", translate("dmix 直通参数"))
+o.rawhtml = true
+o.default = ""
+function o.cfgvalue(self, section)
+	local out = luci.sys.exec("/usr/bin/audiomix-dmxinfo.sh 2>/dev/null") or ""
+	return '<div style="white-space:pre-line;line-height:1.7;color:#555;">' .. out .. '</div>'
+end
 
 o = s:taboption("output", Value, "device", translate("输出设备"))
 o.default = "hw:Headset,0"
