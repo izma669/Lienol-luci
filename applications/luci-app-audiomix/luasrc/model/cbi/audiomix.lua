@@ -11,13 +11,13 @@ s:tab("output", translate("输出设置"))
 s:tab("volguard", translate("定时音量"))
 s:tab("card", translate("声卡检测"))
 
-o = s:taboption("output", ListValue, "rate", translate("dmix 采样率"))
+o = s:taboption("output", ListValue, "rate", translate("dmix 直通采样率"))
 o:value("44100", "44100 Hz")
 o:value("48000", "48000 Hz")
 o.default = "48000"
 o.rmempty = false
 
-o = s:taboption("output", ListValue, "format", translate("dmix 位深"))
+o = s:taboption("output", ListValue, "format", translate("dmix 直通位深"))
 o:value("S16_LE", "16 bit")
 o:value("S24_LE", "24 bit")
 o:value("S32_LE", "32 bit")
