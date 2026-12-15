@@ -11,25 +11,23 @@ s:tab("output", translate("输出设置"))
 s:tab("volguard", translate("定时音量"))
 s:tab("card", translate("声卡检测"))
 
-o = s:taboption("output", ListValue, "rate", translate("采样率"))
+o = s:taboption("output", ListValue, "rate", translate("dmix 采样率"))
 o:value("44100", "44100 Hz")
 o:value("48000", "48000 Hz")
 o.default = "48000"
 o.rmempty = false
 
-o = s:taboption("output", ListValue, "format", translate("位深"))
+o = s:taboption("output", ListValue, "format", translate("dmix 位深"))
 o:value("S16_LE", "16 bit")
 o:value("S24_LE", "24 bit")
 o:value("S32_LE", "32 bit")
 o.default = "S16_LE"
 o.rmempty = false
 
-o = s:taboption("output", ListValue, "resample", translate("采样转换"))
-o:value("auto", translate("按需转换（格式或采样率不一致时用 plug 转换）"))
-o:value("none", translate("完全不转换（直通 dmix，只支持所选采样率/位深）"))
-o.default = "auto"
+o = s:taboption("output", Flag, "resample", translate("启用采样转换（plug）"))
+o.default = "1"
 o.rmempty = false
-o.description = translate("FIFO/Snapcast 路径始终不经过 ALSA，不受此项影响。选择“完全不转换”后，采样率或位深不一致的音源会无法打开设备。")
+o.description = translate("开启：按需用 plug 把音源转换到下面的 dmix 采样率/位深；关闭：完全不转换，音源必须与 dmix 参数完全一致。修改后保存&应用。")
 o = s:taboption("output", DummyValue, "_dmxinfo", translate("dmix 直通参数"))
 o.rawhtml = true
 o.default = ""
