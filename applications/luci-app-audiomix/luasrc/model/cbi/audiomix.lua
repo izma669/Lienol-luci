@@ -24,7 +24,7 @@ o:value("S32_LE", "32 bit")
 o.default = "S16_LE"
 o.rmempty = false
 
-o = s:taboption("output", Flag, "resample", translate("启用采样转换（plug）"))
+o = s:taboption("output", Flag, "resample", translate("启用（plug）按需转换"))
 o.default = "1"
 o.rmempty = false
 o.description = translate("开启：按需用 plug 把音源转换到下面的 dmix 采样率/位深；关闭：完全不转换，音源必须与 dmix 参数完全一致。修改后保存&应用。")
