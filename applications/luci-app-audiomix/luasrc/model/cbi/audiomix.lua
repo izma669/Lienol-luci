@@ -24,13 +24,20 @@ o:value("S32_LE", "32 bit")
 o.default = "S16_LE"
 o.rmempty = false
 
-o = s:taboption("output", Value, "device", translate("输出设备"))
-o.default = "hw:audio,0"
+o = s:taboption("output", ListValue, "resample", translate("采样转换"))
+o:value("auto", translate("按需转换（格式或采样率不一致时用 plug 转换）"))
+o:value("none", translate("完全不转换（直通 dmix，只支持所选采样率/位深）"))
+o.default = "auto"
 o.rmempty = false
-o.description = translate("通常是 hw:audio,0。")
+o.description = translate("FIFO/Snapcast 路径始终不经过 ALSA，不受此项影响。选择“完全不转换”后，采样率或位深不一致的音源会无法打开设备。")
+
+o = s:taboption("output", Value, "device", translate("输出设备"))
+o.default = "hw:Headset,0"
+o.rmempty = false
+o.description = translate("当前 USB 声卡，例如 hw:Headset,0。")
 
 o = s:taboption("output", Value, "card", translate("声卡名"))
-o.default = "audio"
+o.default = "Headset"
 o.rmempty = false
 
 o = s:taboption("output", DummyValue, "_volume", translate("硬件音量"))
