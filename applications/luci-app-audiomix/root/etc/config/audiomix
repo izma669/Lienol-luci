@@ -1,5 +1,6 @@
 
 config audiomix 'main'
+	option volume_card 'auto'
 	option device 'hw:Headset,0'
 	option format 'S16_LE'
 	option card 'Headset'
