@@ -70,11 +70,7 @@
 			<label>流名称</label><input id="sc_edit_name" style="width:100%;" />
 			<label>源路径</label><input id="sc_edit_path" style="width:100%;" />
 			<label>PCM 格式</label>
-			<select id="sc_edit_format">
-				<option value="44100:16:2">44100:16:2</option>
-				<option value="48000:16:2">48000:16:2</option>
-				<option value="96000:16:2">96000:16:2</option>
-			</select>
+			<span id="sc_edit_format_text" style="color:#008000;font-weight:bold;"></span>
 			<label>编码</label>
 			<select id="sc_edit_codec">
 				<option value="pcm">PCM</option>
@@ -83,6 +79,7 @@
 				<option value="opus">Opus</option>
 			</select>
 		</div>
+		<div style="margin-top:8px;color:#888;font-size:12px;">PCM 格式由服务端 API 检测自动维护，不在此处手动修改。</div>
 		<div style="margin-top:12px;color:#555;">当前流检测接口代码（OWNTONE API → 采样率变化 → 重置 Snapserver，约 2 秒；客户端无需干预）</div>
 		<textarea id="sc_edit_code" readonly style="width:100%;height:280px;font-family:monospace;font-size:12px;margin-top:4px;"></textarea>
 		<div style="margin-top:10px;text-align:right;">
@@ -105,7 +102,7 @@ function scEditStream(tr){
 	var f=tr.querySelector('.sc-sfmt'), c=tr.querySelector('.sc-scodec');
 	document.getElementById('sc_edit_name').value=(n&&n.value)||'';
 	document.getElementById('sc_edit_path').value=(p&&p.value)||'';
-	document.getElementById('sc_edit_format').value=(f&&f.value)||'44100:16:2';
+	document.getElementById('sc_edit_format_text').textContent=(f&&f.value)||'44100:16:2';
 	document.getElementById('sc_edit_codec').value=(c&&c.value)||'pcm';
 	document.getElementById('sc_edit_code').value='正在读取检测接口代码…';
 	document.getElementById('sc_edit_modal').style.display='block';
@@ -121,13 +118,9 @@ function scEditStream(tr){
 function scEditApply(){
 	if(!scEditRow) return;
 	var n=scEditRow.querySelector('.sc-sname'), p=scEditRow.querySelector('.sc-spath');
-	var f=scEditRow.querySelector('.sc-sfmt'), ft=scEditRow.querySelector('.sc-sfmt-text');
 	var c=scEditRow.querySelector('.sc-scodec');
 	if(n) n.value=document.getElementById('sc_edit_name').value;
 	if(p) p.value=document.getElementById('sc_edit_path').value;
-	var nf=document.getElementById('sc_edit_format').value;
-	if(f) f.value=nf;
-	if(ft) ft.textContent=nf;
 	if(c) c.value=document.getElementById('sc_edit_codec').value;
 	scEditClose();
 	scSave();
