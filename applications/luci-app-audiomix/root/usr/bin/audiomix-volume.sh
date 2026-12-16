@@ -16,6 +16,15 @@ first_card() {
 
 # Resolve a target selected by one schedule slot (not a global hard-coded hw:0/hw:1).
 case "$TARGET" in
+	ctrl:*:*)
+		rest="${TARGET#ctrl:}"
+		CARD="${rest%%:*}"
+		control="${rest#*:}"
+		if ! amixer -c "$CARD" scontrols 2>/dev/null | grep -q "'$control'"; then
+			CARD=$(first_card); [ -n "$CARD" ] || CARD="$CONFIG_CARD"
+			control=$(amixer -c "$CARD" scontrols 2>/dev/null | sed -n "s/.*'\([^']*\)'.*/\1/p" | head -n 1)
+		fi
+		;;
 	sw:owntone_vol)
 		CARD=$(first_card); [ -n "$CARD" ] || CARD="$CONFIG_CARD"
 		control=owntone_vol

@@ -27,10 +27,10 @@
     h+='<span style="color:#666;font-size:12px;">结束</span><select id="vg'+i+'_end" style="width:86px;height:26px;">'+opts(TIMES,function(x){return x;})+'</select>';
     h+='<span style="color:#666;font-size:12px;">日期</span><span style="display:flex;gap:4px;align-items:center;">';
     for(var d=1;d<=7;d++) h+='<label style="display:flex;align-items:center;gap:1px;"><input type="checkbox" id="vg'+i+'_d'+d+'">'+DAYS[d-1]+'</label>';
-    h+='</span><span style="color:#666;font-size:12px;">音量</span><select id="vg'+i+'_volume" style="width:66px;height:26px;">'+opts(VOLS,function(x){return x+'%';})+'</select><span style="color:#666;font-size:12px;">控制</span><select id="vg'+i+'_target" style="width:170px;height:26px;"><option value="auto">自动</option></select></div>';
+    h+='</span><span style="color:#666;font-size:12px;">音量</span><select id="vg'+i+'_volume" style="width:66px;height:26px;">'+opts(VOLS,function(x){return x+'%';})+'</select><span style="color:#666;font-size:12px;">控制</span><select id="vg'+i+'_target" style="width:170px;height:26px;"><option value="auto">硬件音量自动</option></select></div>';
     return h;
   }
-  var TARGETS=[{value:'auto',label:'自动（当前物理声卡）'}];
+  var TARGETS=[{value:'auto',label:'硬件音量自动'}];
   function fillTargets(){ for(var i=1;i<=4;i++){ var e=document.getElementById('vg'+i+'_target'); if(!e)continue; var cur=e.value||'auto'; e.innerHTML=''; TARGETS.forEach(function(t){var o=document.createElement('option');o.value=t.value;o.textContent=t.label;e.appendChild(o);}); setSel('vg'+i+'_target',cur); } }
   function loadTargets(){ var x=new XMLHttpRequest(); x.open('GET','/cgi-bin/luci/admin/services/audiomix/targets',true); x.onreadystatechange=function(){ if(x.readyState!==4||x.status!==200)return; try{ var r=JSON.parse(x.responseText); if(r.targets&&r.targets.length){TARGETS=r.targets; fillTargets(); applyInit();} }catch(e){} }; x.send(); }
   var box=document.getElementById('vg_rows'); if(box) box.innerHTML=row(1)+row(2)+row(3)+row(4);
