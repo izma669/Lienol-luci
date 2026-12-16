@@ -63,8 +63,75 @@
 	</table>
 </div>
 
+<div id="sc_edit_modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:9999;">
+	<div style="background:#fff;max-width:900px;margin:7vh auto;padding:16px;border-radius:4px;">
+		<h3 style="margin-top:0;">修改流</h3>
+		<div style="display:grid;grid-template-columns:110px 1fr;gap:8px;align-items:center;">
+			<label>流名称</label><input id="sc_edit_name" style="width:100%;" />
+			<label>源路径</label><input id="sc_edit_path" style="width:100%;" />
+			<label>PCM 格式</label>
+			<select id="sc_edit_format">
+				<option value="44100:16:2">44100:16:2</option>
+				<option value="48000:16:2">48000:16:2</option>
+				<option value="96000:16:2">96000:16:2</option>
+			</select>
+			<label>编码</label>
+			<select id="sc_edit_codec">
+				<option value="pcm">PCM</option>
+				<option value="flac">FLAC</option>
+				<option value="ogg">OGG</option>
+				<option value="opus">Opus</option>
+			</select>
+		</div>
+		<div style="margin-top:12px;color:#555;">当前流检测接口代码（OWNTONE API → 采样率变化 → 重置 Snapserver，约 2 秒；客户端无需干预）</div>
+		<textarea id="sc_edit_code" readonly style="width:100%;height:280px;font-family:monospace;font-size:12px;margin-top:4px;"></textarea>
+		<div style="margin-top:10px;text-align:right;">
+			<button type="button" class="cbi-button cbi-button-reset" onclick="scEditClose()">关闭</button>
+			<button type="button" class="cbi-button cbi-button-apply" onclick="scEditApply()">保存修改</button>
+		</div>
+	</div>
+</div>
+
 <script type="text/javascript">
 var scStreamsSeeded=false;
+var scEditRow=null;
+function scEditClose(){
+	var m=document.getElementById('sc_edit_modal'); if(m) m.style.display='none';
+	scEditRow=null;
+}
+function scEditStream(tr){
+	scEditRow=tr;
+	var n=tr.querySelector('.sc-sname'), p=tr.querySelector('.sc-spath');
+	var f=tr.querySelector('.sc-sfmt'), c=tr.querySelector('.sc-scodec');
+	document.getElementById('sc_edit_name').value=(n&&n.value)||'';
+	document.getElementById('sc_edit_path').value=(p&&p.value)||'';
+	document.getElementById('sc_edit_format').value=(f&&f.value)||'44100:16:2';
+	document.getElementById('sc_edit_codec').value=(c&&c.value)||'pcm';
+	document.getElementById('sc_edit_code').value='正在读取检测接口代码…';
+	document.getElementById('sc_edit_modal').style.display='block';
+	var x=new XMLHttpRequest();
+	x.open('GET','<%=url("admin/services/snapcast/code")%>?_='+Date.now(),true);
+	x.onreadystatechange=function(){
+		if(x.readyState!==4) return;
+		try { document.getElementById('sc_edit_code').value=(JSON.parse(x.responseText).code)||''; }
+		catch(e) { document.getElementById('sc_edit_code').value='读取失败'; }
+	};
+	x.send();
+}
+function scEditApply(){
+	if(!scEditRow) return;
+	var n=scEditRow.querySelector('.sc-sname'), p=scEditRow.querySelector('.sc-spath');
+	var f=scEditRow.querySelector('.sc-sfmt'), ft=scEditRow.querySelector('.sc-sfmt-text');
+	var c=scEditRow.querySelector('.sc-scodec');
+	if(n) n.value=document.getElementById('sc_edit_name').value;
+	if(p) p.value=document.getElementById('sc_edit_path').value;
+	var nf=document.getElementById('sc_edit_format').value;
+	if(f) f.value=nf;
+	if(ft) ft.textContent=nf;
+	if(c) c.value=document.getElementById('sc_edit_codec').value;
+	scEditClose();
+	scSave();
+}
 function scSelectFifo(){
 	var x = new XMLHttpRequest();
 	x.open('POST','<%=url("admin/services/snapcast/fifo")%>',true);
@@ -102,7 +169,9 @@ function scAddStreamRow(s){
 	var td2=tr.insertCell(-1), cs=document.createElement('select'); cs.className='sc-scodec';
 	var codecs=['pcm','flac','ogg','opus'];
 	for(var j=0;j<codecs.length;j++){var o2=document.createElement('option');o2.value=codecs[j];o2.textContent=codecs[j].toUpperCase();if((s&&s.codec===codecs[j])||(!s&&j===0))o2.selected=true;cs.appendChild(o2);} td2.appendChild(cs);
-	var td3=tr.insertCell(-1), b=document.createElement('button'); b.type='button'; b.className='cbi-button cbi-button-reset'; b.textContent='删除'; b.onclick=function(){tb.deleteRow(tr.rowIndex);}; td3.appendChild(b);
+	var td3=tr.insertCell(-1);
+	var mb=document.createElement('button'); mb.type='button'; mb.className='cbi-button'; mb.textContent='修改'; mb.style.marginRight='6px'; mb.onclick=function(){ scEditStream(tr); }; td3.appendChild(mb);
+	var b=document.createElement('button'); b.type='button'; b.className='cbi-button cbi-button-reset'; b.textContent='删除'; b.onclick=function(){tb.deleteRow(tr.rowIndex);}; td3.appendChild(b);
 }
 function scCollectStreams(){
 	var tb=document.getElementById('sc_streams_list'), out=[];

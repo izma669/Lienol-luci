@@ -9,6 +9,7 @@ function index()
 	entry({"admin", "services", "snapcast", "pingclient"}, call("action_pingclient")).leaf = true
 	entry({"admin", "services", "snapcast", "ctl"}, call("action_ctl")).leaf = true
 	entry({"admin", "services", "snapcast", "fifo"}, call("action_fifo")).leaf = true
+	entry({"admin", "services", "snapcast", "code"}, call("action_code")).leaf = true
 end
 
 local function parse_source(value)
@@ -134,7 +135,7 @@ function action_status()
 	end
 	luci.http.prepare_content("application/json")
 	local owntone_state = (sys.exec("curl -s --max-time 2 http://127.0.0.1:3689/api/player 2>/dev/null | jsonfilter -e '@.state' 2>/dev/null") or ""):gsub("%s+$", "")
-	local fifo_selected = (sys.exec("curl -s --max-time 2 http://127.0.0.1:3689/api/outputs 2>/dev/null | tr '}' '\\n' | grep snapcast | grep -o '\"selected\": [a-z]*' | sed 's/.*: //' | head -n 1") or ""):gsub("%s+$", "")
+	local fifo_selected = (sys.exec("curl -s --max-time 2 http://127.0.0.1:3689/api/outputs 2>/dev/null | tr '}' '\\n' | grep '\"type\": \"fifo\"' | grep -o '\"selected\": [a-z]*' | sed 's/.*: //' | head -n 1") or ""):gsub("%s+$", "")
 	luci.http.write_json({
 		running = running, version = ver, source = cfg.source,
 		port = cfg.port, http_port = cfg.http_port,
@@ -260,4 +261,11 @@ function action_fifo()
 	end
 	luci.http.prepare_content("application/json")
 	luci.http.write_json({ ok = true, op = op })
+end
+
+function action_code()
+	local fs = require "nixio.fs"
+	local code = fs.readfile("/usr/bin/snapstream-detect.sh") or ""
+	luci.http.prepare_content("application/json")
+	luci.http.write_json({ code = code })
 end

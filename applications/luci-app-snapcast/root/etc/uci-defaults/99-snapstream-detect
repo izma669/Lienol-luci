@@ -1,0 +1,3 @@
+#!/bin/sh
+[ -x /etc/init.d/snapstream-detect ] && /etc/init.d/snapstream-detect enable
+exit 0
