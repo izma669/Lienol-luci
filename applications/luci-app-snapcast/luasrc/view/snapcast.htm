@@ -1,5 +1,10 @@
 <%+header%>
 <h2 name="content">Snapcast 服务端</h2>
+
+	<div style="margin-bottom:10px;">
+		<button type="button" class="cbi-button cbi-button-apply" onclick="scCtl('start')">启动</button>
+		<button type="button" class="cbi-button cbi-button-reset" onclick="scCtl('stop')">停止</button>
+	</div>
 <div class="cbi-section" style="margin-bottom:12px;padding:10px 12px;background:#eef7ee;border:1px solid #cfe3cf;line-height:1.8;">
 	<b>Snapcast服务端单发送流自动重置：</b>服务端通过检测 OWNTONE播放器提供的API实时识别播放文件的采样变化，再重置当前 Snapcast服务端的发送流通道；重置时间约 2 秒，客户端会自动重新同步，无需在客户端做任何操作。
 </div>
@@ -42,11 +47,6 @@
 		<button type="button" class="cbi-button" onclick="scAddStream()">添加流</button>
 		<button type="button" class="cbi-button cbi-button-apply" onclick="scSave()">保存设置并重启</button>
 		<span id="sc_save_msg" style="margin-left:10px;color:#666;"></span>
-	</div>
-	<div id="sc_owntone" style="margin-bottom:8px;color:#666;">owntone：- ｜ FIFO 输出：-</div>
-	<div style="margin-bottom:10px;">
-		<button type="button" class="cbi-button cbi-button-apply" onclick="scCtl('start')">启动</button>
-		<button type="button" class="cbi-button cbi-button-reset" onclick="scCtl('stop')">停止</button>
 	</div>
 	<table class="cbi-section-table" id="sc_clients">
 		<tr class="cbi-section-table-titles">
@@ -131,13 +131,6 @@ function scEditApply(){
 	if(c) c.value=document.getElementById('sc_edit_codec').value;
 	scEditClose();
 	scSave();
-}
-function scSelectFifo(){
-	var x = new XMLHttpRequest();
-	x.open('POST','<%=url("admin/services/snapcast/fifo")%>',true);
-	x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
-	x.onreadystatechange = function(){ if(x.readyState===4) setTimeout(scLoad,800); };
-	x.send('op=select');
 }
 function scCtl(op){
 	var x = new XMLHttpRequest();
@@ -248,13 +241,6 @@ function scLoad(){
 		if(be) be.value = r.buffer || '1000';
 		var sw = document.getElementById('sc_snapweb');
 		if(sw && r.http_port) sw.href = 'http://' + location.hostname + ':' + r.http_port + '/';
-		var owe=document.getElementById('sc_owntone');
-		if(owe){
-			var owstate = r.owntone || '-';
-			var fsel = (r.fifo_selected === 'true' || r.fifo_selected === true) ? '已选中' : '未选中';
-			owe.innerHTML = 'owntone：' + owstate + ' ｜ FIFO 输出：' + fsel +
-				' <button type="button" class="cbi-button" onclick="scSelectFifo()">重新选中 FIFO</button>';
-		}
 		if(!scStreamsSeeded && r.config_streams){
 			var stb=document.getElementById('sc_streams_list');
 			while(stb.rows.length > 1) stb.deleteRow(-1);
