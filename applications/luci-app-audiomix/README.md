@@ -27,9 +27,15 @@ card 编号和名称都可能变化。**不要把 `hw:1` 写死。**
 4. 调用 `/usr/bin/audiomix-apply.sh` 生成 `/etc/asound.conf`。
 5. 重启 Owntone / AirPlay / GMediaRender。
 
-## 定时音量控制声卡
+## 每时段音量目标
 
-定时音量页的“定时控制声卡”从 `/proc/asound/cards` 动态生成，默认 `auto`，自动跟随第一个非 Loopback 声卡。保存的选择写在 `/etc/config/audiomix` 的 `volume_card`；换声卡或 USB 重新枚举后保持 `auto` 即可，不要写死 `hw:0`/`hw:1`。
+定时音量页面每个时段都有“控制”下拉，选项由 `/usr/bin/audiomix-targets.sh` 动态读取 `/proc/asound/cards` 生成，保存到 `vgN_target`，默认 `auto`。
+
+- `auto`：每次执行都重新解析第一个非 Loopback 物理声卡，换声卡/重新枚举无需改 `hw:0`/`hw:1`。
+- `hw:<card>`：指定硬件声卡，运行时仍会校验，卡不存在则回退到自动检测。
+- `sw:owntone_vol`：操作 Owntone 软件音量；依赖 Owntone 正在运行且 Local Audio Output 已选中，稳定性弱于硬件目标，不建议用于夜间安全音量。
+
+不要把声卡编号写死；如果以后新增目标类型，需要同步修改 `audiomix-targets.sh`、`audiomix-volume.sh` 和 schedule.html 的选项加载。
 
 ## 以后改硬件/格式时
 
