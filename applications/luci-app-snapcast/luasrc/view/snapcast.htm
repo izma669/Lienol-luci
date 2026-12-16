@@ -1,5 +1,8 @@
 <%+header%>
 <h2 name="content">Snapcast 服务端</h2>
+<div class="cbi-section" style="margin-bottom:12px;padding:10px 12px;background:#eef7ee;border:1px solid #cfe3cf;line-height:1.8;">
+	<b>单流自动重置：</b>服务端通过 OWNTONE API 检测当前播放源流参数的变化，检测到变化后自动实时重置当前 Snapcast 流通道；切换时间约 2 秒，客户端会自动重新同步，无需在客户端做任何操作，也无需创建多条流。
+</div>
 
 <div class="cbi-section">
 	<div id="sc_status" style="margin-bottom:10px;color:#666;">加载中…</div>
