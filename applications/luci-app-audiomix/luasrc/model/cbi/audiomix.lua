@@ -102,31 +102,6 @@ function o.cfgvalue(self, section)
 ]]
 end
 
--- 定时音量控制声卡：选项从当前环境 /proc/asound/cards 动态生成，
--- 默认 auto 跟随第一个物理声卡；换声卡/重新枚举后不需要改 hw:0/hw:1。
-local function audiomix_cards()
-	local cards = {}
-	local f = io.popen("cat /proc/asound/cards 2>/dev/null")
-	if f then
-		for line in f:lines() do
-			local name = line:match("%[([^%]]+)%]")
-			if name then
-				name = name:match("^%s*(.-)%s*$")
-				if name ~= "Loopback" then cards[#cards + 1] = name end
-			end
-		end
-		f:close()
-	end
-	return cards
-end
-
-local vc = s:taboption("volguard", ListValue, "volume_card", translate("定时控制声卡"))
-vc:value("auto", translate("自动检测（跟随第一个物理声卡）"))
-for _, name in ipairs(audiomix_cards()) do vc:value(name, name) end
-vc.default = "auto"
-vc.rmempty = false
-vc.description = translate("定时音量只控制这里选中的声卡；auto 会根据当前环境自动选择，换声卡后无需写死 hw:0 / hw:1。")
-
 o = s:taboption("volguard", DummyValue, "_schedule", "")
 o.rawhtml = true
 function o.cfgvalue(self, section)
@@ -142,10 +117,10 @@ function o.cfgvalue(self, section)
 	local slots = {}
 	for i = 1, 4 do
 		slots[#slots + 1] = string.format(
-			'{"i":%d,"en":"%s","start":"%s","end":"%s","volume":"%s","days":"%s"}',
+			'{"i":%d,"en":"%s","start":"%s","end":"%s","volume":"%s","days":"%s","target":"%s"}',
 			i, g("vg" .. i .. "_en", "0"), g("vg" .. i .. "_start", ""),
 			g("vg" .. i .. "_end", ""), g("vg" .. i .. "_volume", "20"),
-			g("vg" .. i .. "_days", "1,2,3,4,5,6,7"))
+			g("vg" .. i .. "_days", "1,2,3,4,5,6,7"), g("vg" .. i .. "_target", "auto"))
 	end
 	local init = string.format(
 		'{"enabled":"%s","safe_enabled":"%s","safe_volume":"%s","slots":[%s]}',

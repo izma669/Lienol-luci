@@ -27,9 +27,12 @@
     h+='<span style="color:#666;font-size:12px;">结束</span><select id="vg'+i+'_end" style="width:86px;height:26px;">'+opts(TIMES,function(x){return x;})+'</select>';
     h+='<span style="color:#666;font-size:12px;">日期</span><span style="display:flex;gap:4px;align-items:center;">';
     for(var d=1;d<=7;d++) h+='<label style="display:flex;align-items:center;gap:1px;"><input type="checkbox" id="vg'+i+'_d'+d+'">'+DAYS[d-1]+'</label>';
-    h+='</span><span style="color:#666;font-size:12px;">音量</span><select id="vg'+i+'_volume" style="width:66px;height:26px;">'+opts(VOLS,function(x){return x+'%';})+'</select></div>';
+    h+='</span><span style="color:#666;font-size:12px;">音量</span><select id="vg'+i+'_volume" style="width:66px;height:26px;">'+opts(VOLS,function(x){return x+'%';})+'</select><span style="color:#666;font-size:12px;">控制</span><select id="vg'+i+'_target" style="width:170px;height:26px;"><option value="auto">自动</option></select></div>';
     return h;
   }
+  var TARGETS=[{value:'auto',label:'自动（当前物理声卡）'}];
+  function fillTargets(){ for(var i=1;i<=4;i++){ var e=document.getElementById('vg'+i+'_target'); if(!e)continue; var cur=e.value||'auto'; e.innerHTML=''; TARGETS.forEach(function(t){var o=document.createElement('option');o.value=t.value;o.textContent=t.label;e.appendChild(o);}); setSel('vg'+i+'_target',cur); } }
+  function loadTargets(){ var x=new XMLHttpRequest(); x.open('GET','/cgi-bin/luci/admin/services/audiomix/targets',true); x.onreadystatechange=function(){ if(x.readyState!==4||x.status!==200)return; try{ var r=JSON.parse(x.responseText); if(r.targets&&r.targets.length){TARGETS=r.targets; fillTargets(); applyInit();} }catch(e){} }; x.send(); }
   var box=document.getElementById('vg_rows'); if(box) box.innerHTML=row(1)+row(2)+row(3)+row(4);
   var sv=document.getElementById('sv_volume'); if(sv) sv.innerHTML=opts(VOLS,function(x){return x+'%';});
   function setSel(id,val){var e=document.getElementById(id); if(!e)return; for(var i=0;i<e.options.length;i++)if(e.options[i].value===String(val)){e.selectedIndex=i;return;}}
@@ -38,12 +41,12 @@
     var x=new XMLHttpRequest(); x.open('GET','/cgi-bin/luci/admin/services/audiomix/schedule/status',true);
     x.onreadystatechange=function(){ if(x.readyState!==4||x.status!==200)return; var r; try{r=JSON.parse(x.responseText);}catch(e){return;}
       chk('vg_enabled',r.enabled==='1'); chk('sv_enabled',r.safe_enabled==='1'); setSel('sv_volume',r.safe_volume);
-      (r.slots||[]).forEach(function(s){var i=s.i; chk('vg'+i+'_en',s.en==='1'); setSel('vg'+i+'_start',s.start||''); setSel('vg'+i+'_end',s.end||''); setSel('vg'+i+'_volume',s.volume); (s.days||'').split(',').forEach(function(d){if(d)chk('vg'+i+'_d'+d,true);});});
+      (r.slots||[]).forEach(function(s){var i=s.i; chk('vg'+i+'_en',s.en==='1'); setSel('vg'+i+'_start',s.start||''); setSel('vg'+i+'_end',s.end||''); setSel('vg'+i+'_volume',s.volume); setSel('vg'+i+'_target',s.target||'auto'); (s.days||'').split(',').forEach(function(d){if(d)chk('vg'+i+'_d'+d,true);});});
     }; x.send();
   }
   window.audiomixApplySchedule=function(){
     var p={enabled:document.getElementById('vg_enabled').checked?'1':'0',safe_enabled:document.getElementById('sv_enabled').checked?'1':'0',safe_volume:document.getElementById('sv_volume').value};
-    for(var i=1;i<=4;i++){ p['vg'+i+'_en']=document.getElementById('vg'+i+'_en').checked?'1':'0'; p['vg'+i+'_start']=document.getElementById('vg'+i+'_start').value; p['vg'+i+'_end']=document.getElementById('vg'+i+'_end').value; p['vg'+i+'_volume']=document.getElementById('vg'+i+'_volume').value; var ds=[]; for(var d=1;d<=7;d++)if(document.getElementById('vg'+i+'_d'+d).checked)ds.push(d); p['vg'+i+'_days']=ds.join(','); }
+    for(var i=1;i<=4;i++){ p['vg'+i+'_en']=document.getElementById('vg'+i+'_en').checked?'1':'0'; p['vg'+i+'_start']=document.getElementById('vg'+i+'_start').value; p['vg'+i+'_end']=document.getElementById('vg'+i+'_end').value; p['vg'+i+'_volume']=document.getElementById('vg'+i+'_volume').value; p['vg'+i+'_target']=document.getElementById('vg'+i+'_target').value; var ds=[]; for(var d=1;d<=7;d++)if(document.getElementById('vg'+i+'_d'+d).checked)ds.push(d); p['vg'+i+'_days']=ds.join(','); }
     var body=Object.keys(p).map(function(k){return encodeURIComponent(k)+'='+encodeURIComponent(p[k]);}).join('&');
     var st=document.getElementById('vg_status'); if(st)st.textContent='提交中…';
     var x=new XMLHttpRequest(); x.open('POST','/cgi-bin/luci/admin/services/audiomix/schedule',true); x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
@@ -51,6 +54,6 @@
     x.send(body);
   };
   var INIT=__INIT__;
-  (function(){ chk('vg_enabled',INIT.enabled==='1'); chk('sv_enabled',INIT.safe_enabled==='1'); setSel('sv_volume',INIT.safe_volume); (INIT.slots||[]).forEach(function(x){var i=x.i; chk('vg'+i+'_en',x.en==='1'); setSel('vg'+i+'_start',x.start||''); setSel('vg'+i+'_end',x.end||''); setSel('vg'+i+'_volume',x.volume); (x.days||'').split(',').forEach(function(d){if(d)chk('vg'+i+'_d'+d,true);});}); })();
+  (function(){ chk('vg_enabled',INIT.enabled==='1'); chk('sv_enabled',INIT.safe_enabled==='1'); setSel('sv_volume',INIT.safe_volume); (INIT.slots||[]).forEach(function(x){var i=x.i; chk('vg'+i+'_en',x.en==='1'); setSel('vg'+i+'_start',x.start||''); setSel('vg'+i+'_end',x.end||''); setSel('vg'+i+'_volume',x.volume); setSel('vg'+i+'_target',x.target||'auto'); (x.days||'').split(',').forEach(function(d){if(d)chk('vg'+i+'_d'+d,true);});}); })();
 })();
 </script>

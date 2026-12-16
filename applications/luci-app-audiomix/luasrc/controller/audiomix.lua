@@ -9,6 +9,7 @@ function index()
 	entry({"admin", "services", "audiomix", "volume"}, call("action_volume")).leaf = true
 	entry({"admin", "services", "audiomix", "schedule"}, call("action_schedule")).leaf = true
 	entry({"admin", "services", "audiomix", "init"}, call("action_init")).leaf = true
+	entry({"admin", "services", "audiomix", "targets"}, call("action_targets")).leaf = true
 end
 
 function action_apply()
@@ -64,6 +65,7 @@ function action_schedule_status()
 			start = uci_get("vg" .. i .. "_start", ""),
 			["end"] = uci_get("vg" .. i .. "_end", ""),
 			volume = uci_get("vg" .. i .. "_volume", "20"),
+			target = uci_get("vg" .. i .. "_target", "auto"),
 			days = uci_get("vg" .. i .. "_days", "1,2,3,4,5,6,7"),
 		}
 	end
@@ -85,6 +87,7 @@ function action_schedule()
 		fields[#fields + 1] = "vg" .. i .. "_start"
 		fields[#fields + 1] = "vg" .. i .. "_end"
 		fields[#fields + 1] = "vg" .. i .. "_volume"
+		fields[#fields + 1] = "vg" .. i .. "_target"
 		fields[#fields + 1] = "vg" .. i .. "_days"
 	end
 	local map = {
@@ -97,6 +100,7 @@ function action_schedule()
 		map["vg" .. i .. "_start"] = "vg" .. i .. "_start"
 		map["vg" .. i .. "_end"] = "vg" .. i .. "_end"
 		map["vg" .. i .. "_volume"] = "vg" .. i .. "_volume"
+		map["vg" .. i .. "_target"] = "vg" .. i .. "_target"
 		map["vg" .. i .. "_days"] = "vg" .. i .. "_days"
 	end
 	for _, f in ipairs(fields) do
@@ -116,4 +120,16 @@ function action_init()
 	local ok = out:find("initialized card=", 1, true) ~= nil
 	luci.http.prepare_content("application/json")
 	luci.http.write_json({ ok = ok, output = out })
+end
+
+function action_targets()
+	local sys = require "luci.sys"
+	local out = sys.exec("/usr/bin/audiomix-targets.sh 2>&1") or ""
+	local targets = {}
+	for line in out:gmatch("[^\r\n]+") do
+		local val, label = line:match("^([^|]*)|(.*)$")
+		if val and val ~= "" then targets[#targets + 1] = { value = val, label = label } end
+	end
+	luci.http.prepare_content("application/json")
+	luci.http.write_json({ targets = targets })
 end

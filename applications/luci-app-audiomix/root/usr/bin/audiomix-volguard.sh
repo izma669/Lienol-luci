@@ -1,15 +1,16 @@
 #!/bin/sh
-# Hardware-only volume guard for audiomix. Never touches Owntone software volume.
+# Hardware/software volume guard for audiomix. The target is chosen per slot;
+# "auto" is resolved dynamically from /proc/asound/cards, never hard-coded hw:1.
 MODE="${1:-once}"
 cfg() { uci -q get "audiomix.@audiomix[0].$1"; }
 nz() { v=${1#0}; [ -n "$v" ] || v=0; echo "$v"; }
 to_min() { echo $(( $(nz "${1%%:*}") * 60 + $(nz "${1##*:}") )); }
 
-set_hw() {
-	local v="$1"
+set_vol() {
+	local v="$1" target="$2"
 	case "$v" in ''|*[!0-9]*) return 0 ;; esac
 	[ "$v" -le 100 ] || v=100
-	/usr/bin/audiomix-volume.sh set "$v"
+	/usr/bin/audiomix-volume.sh set "$v" "${target:-auto}"
 }
 
 safe_volume() {
@@ -22,14 +23,14 @@ safe_volume() {
 		[ -s /proc/asound/cards ] && ! grep -q "no soundcards" /proc/asound/cards && break
 		sleep 1; i=$((i + 1))
 	done
-	set_hw "$v"
+	set_vol "$v" auto
 	sleep 1
-	set_hw "$v"
+	set_vol "$v" auto
 }
 
 guard_once() {
 	[ "$(cfg volguard_enabled)" = "1" ] || return 0
-	local now dow i s e v d sm em
+	local now dow i s e v d t sm em
 	now=$(( $(nz "$(date +%H)") * 60 + $(nz "$(date +%M)") ))
 	dow=$(date +%u)
 	for i in 1 2 3 4; do
@@ -45,13 +46,14 @@ guard_once() {
 			*) case ",$d," in *",${dow},"*) ;; *) continue ;; esac ;;
 		esac
 		v=$(cfg "vg${i}_volume"); case "$v" in ''|*[!0-9]*) v=20 ;; esac
+		t=$(cfg "vg${i}_target"); [ -n "$t" ] || t=auto
 		sm=$(to_min "$s"); em=$(to_min "$e")
 		if [ "$sm" -le "$em" ]; then
 			[ "$now" -ge "$sm" ] && [ "$now" -lt "$em" ] || continue
 		else
 			{ [ "$now" -ge "$sm" ] || [ "$now" -lt "$em" ]; } || continue
 		fi
-		set_hw "$v"
+		set_vol "$v" "$t"
 		return 0
 	done
 	return 0
