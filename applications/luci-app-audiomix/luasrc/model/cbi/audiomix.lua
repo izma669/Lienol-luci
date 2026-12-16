@@ -204,6 +204,25 @@ document.getElementById('usb_refresh_btn').onclick=audiomixUsbRefresh;
 </script>
 ]]
 
+o = s:taboption("card", DummyValue, "_init", translate("声卡初始化"))
+o.rawhtml = true
+o.default = [[
+<div style="margin-top:6px;">
+<button type="button" class="cbi-button cbi-button-action" id="adsp_init_btn">检测并初始化声卡</button>
+<span id="adsp_init_msg" style="margin-left:8px;color:#666;"></span>
+<script type="text/javascript">
+document.getElementById('adsp_init_btn').onclick = function(){
+	var b=this,m=document.getElementById('adsp_init_msg');
+	if(b.disabled)return; b.disabled=true; if(m)m.textContent='检测中…';
+	var x=new XMLHttpRequest(); x.open('POST','/cgi-bin/luci/admin/services/audiomix/init',true);
+	x.setRequestHeader('X-Requested-With','XMLHttpRequest');
+	x.onreadystatechange=function(){ if(x.readyState!==4)return; b.disabled=false; if(m)m.textContent=(x.status===200?'已初始化，正在刷新':'失败'); if(x.status===200) setTimeout(function(){location.reload();},1200); };
+	x.send();
+};
+</script>
+</div>
+]]
+
 m.on_commit = function(self)
 	luci.sys.call("/usr/bin/audiomix-apply.sh >/tmp/audiomix.log 2>&1")
 end

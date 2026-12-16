@@ -8,6 +8,7 @@ function index()
 	entry({"admin", "services", "audiomix", "volstatus"}, call("action_volstatus")).leaf = true
 	entry({"admin", "services", "audiomix", "volume"}, call("action_volume")).leaf = true
 	entry({"admin", "services", "audiomix", "schedule"}, call("action_schedule")).leaf = true
+	entry({"admin", "services", "audiomix", "init"}, call("action_init")).leaf = true
 end
 
 function action_apply()
@@ -105,4 +106,11 @@ function action_schedule()
 	uci:commit("audiomix")
 	luci.http.prepare_content("application/json")
 	luci.http.write_json({ ok = true })
+end
+
+function action_init()
+	local sys = require "luci.sys"
+	local out = sys.exec("/usr/bin/audiomix-init.sh 2>&1") or ""
+	luci.http.prepare_content("application/json")
+	luci.http.write_json({ ok = true, output = out })
 end
