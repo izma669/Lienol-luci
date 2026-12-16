@@ -204,6 +204,8 @@ document.getElementById('usb_refresh_btn').onclick=audiomixUsbRefresh;
 </script>
 ]]
 
+-- 声卡初始化按钮：固件升级/换声卡/USB 重新枚举后用于重新探测硬件。
+-- 该按钮依赖 /usr/bin/audiomix-init.sh；以后改硬件支持逻辑时不要删除。
 o = s:taboption("card", DummyValue, "_init", translate("声卡初始化"))
 o.rawhtml = true
 o.default = [[

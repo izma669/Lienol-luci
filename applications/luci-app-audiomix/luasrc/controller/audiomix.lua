@@ -108,6 +108,8 @@ function action_schedule()
 	luci.http.write_json({ ok = true })
 end
 
+-- 硬件初始化入口：固件/声卡变化后由“检测并初始化声卡”按钮调用。
+-- 不要在 init 脚本里写死 hw:0 / hw:1。
 function action_init()
 	local sys = require "luci.sys"
 	local out = sys.exec("/usr/bin/audiomix-init.sh 2>&1") or ""

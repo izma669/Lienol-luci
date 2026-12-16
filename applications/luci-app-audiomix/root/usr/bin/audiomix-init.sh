@@ -1,4 +1,17 @@
 #!/bin/sh
+# ============================================================
+# 硬件变化后的初始化入口（必须保留）
+#
+# 固件升级、换声卡、USB 重新枚举、VirtualHere 释放后，ALSA card
+# 编号/名称都可能变化。LuCI 的“检测并初始化声卡”按钮会调用本脚本。
+# ------------------------------------------------------------------
+# 1. 从 /proc/asound/cards 找第一个非 Loopback 声卡
+# 2. 从 /proc/asound/cardN/stream0 读取支持的采样率/格式
+# 3. 写入 audiomix 配置并重新生成 /etc/asound.conf
+# 4. 重启 Owntone / AirPlay / GMediaRender
+#
+# 以后增加格式/采样率支持时，必须同步修改这里和 audiomix.lua 的下拉项。
+# ============================================================
 # Detect the first non-Loopback sound card and initialize audiomix for it.
 set -u
 
