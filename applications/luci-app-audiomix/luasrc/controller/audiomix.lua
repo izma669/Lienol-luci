@@ -111,6 +111,7 @@ end
 function action_init()
 	local sys = require "luci.sys"
 	local out = sys.exec("/usr/bin/audiomix-init.sh 2>&1") or ""
+	local ok = out:find("initialized card=", 1, true) ~= nil
 	luci.http.prepare_content("application/json")
-	luci.http.write_json({ ok = true, output = out })
+	luci.http.write_json({ ok = ok, output = out })
 end
