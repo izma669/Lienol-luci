@@ -13,6 +13,41 @@ o.default = "1"
 o.rmempty = false
 o.description = translate("关闭后停止广播和端口映射")
 
+local status_url = luci.dispatcher.build_url("admin", "services", "remotebroadcast_status") or
+	"/cgi-bin/luci/admin/services/remotebroadcast_status"
+
+local status_html = [[
+<div style="margin:4px 0 12px 0;padding:10px 12px;border:1px solid #cfe3f7;background:#f6fbff;border-radius:4px;font-size:12px;color:#444;line-height:1.7;">
+<b>插件运行状态</b>　<span id="rb_state" style="font-weight:bold;color:#666;">检测中…</span>
+<div id="rb_detail" style="margin-top:4px;"></div>
+<pre id="rb_log" style="margin:6px 0 0 0;padding:6px;background:#fff;border:1px solid #dde;max-height:150px;overflow:auto;white-space:pre-wrap;font-size:11px;"></pre>
+</div>
+<script type="text/javascript">
+(function(){
+	function rbPoll(){
+		var x=new XMLHttpRequest();
+		x.open('GET',']] .. status_url .. [[',true);
+		x.onreadystatechange=function(){
+			if(x.readyState!==4)return;
+			var r={}; try{r=JSON.parse(x.responseText);}catch(e){return;}
+			var st=document.getElementById('rb_state'); if(!st)return;
+			if(r.running){st.textContent='运行中';st.style.color='#1a7f37';}
+			else {st.textContent='未运行';st.style.color='#c00';}
+			var d=document.getElementById('rb_detail');
+			if(d)d.textContent='PID: '+(r.pid||'-')+' | 配置服务器: '+(r.servers||0)+' | NAT 映射规则: '+(r.nat||0);
+			var l=document.getElementById('rb_log'); if(l)l.textContent=r.log||'';
+		};
+		x.send();
+	}
+	rbPoll(); setInterval(rbPoll,5000);
+})();
+</script>
+]]
+
+o = g:option(DummyValue, "_status")
+o.rawhtml = true
+o.cfgvalue = function(self, section) return status_html end
+
 -- 探测脚本（页面内一次，给每行的「探测」按钮使用）
 local probe_js = [[
 <style>input[name$=".url"]{width:100% !important;box-sizing:border-box;}input[name$=".port"]{width:90px !important;box-sizing:border-box;}</style>

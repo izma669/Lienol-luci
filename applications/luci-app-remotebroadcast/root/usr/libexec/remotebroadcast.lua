@@ -259,6 +259,18 @@ local function install_dnat(servers, lan_ip)
     if lg then lg:close() end
 end
 
+-- Firewall reloads can flush the SSDPRELAY chain. Check it periodically and
+-- rebuild the DNAT rules without restarting the SSDP daemon.
+local function nat_ok()
+    local n = (sh("iptables -t nat -S SSDPRELAY 2>/dev/null | grep -c '^-A SSDPRELAY'"):gsub("%s", ""))
+    if n == "" or n == "0" then return false end
+    for _, parent in ipairs({ "PREROUTING", "OUTPUT" }) do
+        local j = (sh("iptables -t nat -S " .. parent .. " 2>/dev/null | grep -c -- '-j SSDPRELAY'"):gsub("%s", ""))
+        if j == "" or j == "0" then return false end
+    end
+    return true
+end
+
 local function send_notify(sock, srv, nts)
     for _, nt in ipairs(srv.types) do
         local msg = table.concat({
@@ -365,8 +377,11 @@ local function main()
 
     -- 启动即广播一次
     for _, srv in ipairs(servers) do send_notify(sock, srv, "ssdp:alive") end
+    local lf_start = io.open("/tmp/remotebroadcast.log", "a")
+    if lf_start then lf_start:write(os.date("%F %T") .. " 广播 alive，服务器数=" .. #servers .. "\n"); lf_start:close() end
 
     local last = os.time()
+    local last_nat = 0
     local smallest = 600
     for _, srv in ipairs(servers) do
         if srv.interval < smallest then smallest = srv.interval end
@@ -400,8 +415,21 @@ local function main()
         if os.time() - last >= smallest then
             for _, srv in ipairs(servers) do send_notify(sock, srv, "ssdp:alive") end
             last = os.time()
+            local lf_alive = io.open("/tmp/remotebroadcast.log", "a")
+            if lf_alive then lf_alive:write(os.date("%F %T") .. " 广播 alive，服务器数=" .. #servers .. "\n"); lf_alive:close() end
             -- 顺带刷新一次 description（IP/端口可能变）
             for _, srv in ipairs(servers) do probe(srv) end
+        end
+
+        -- A firewall reload/restart removes the custom nat chain. Rebuild it
+        -- within 30 seconds so the advertised SSDP server does not vanish.
+        if os.time() - last_nat >= 30 then
+            if not nat_ok() then
+                install_dnat(servers, lan_ip)
+                local lf_nat = io.open("/tmp/remotebroadcast.log", "a")
+                if lf_nat then lf_nat:write(os.date("%F %T") .. " 重新安装 DNAT 映射\n"); lf_nat:close() end
+            end
+            last_nat = os.time()
         end
     end
 end

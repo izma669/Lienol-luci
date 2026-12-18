@@ -3,6 +3,7 @@ module("luci.controller.remotebroadcast", package.seeall)
 function index()
 	entry({"admin", "services", "remotebroadcast"}, cbi("remotebroadcast"), "远程广播").leaf = true
 	entry({"admin", "services", "remotebroadcast_probe"}, call("action_probe")).leaf = true
+	entry({"admin", "services", "remotebroadcast_status"}, call("action_status")).leaf = true
 end
 
 local function shq(s)
@@ -90,4 +91,19 @@ function action_probe()
 	out.msg = "未找到描述文件（已尝试 " .. tried .. " 个常见路径）"
 	luci.http.prepare_content("application/json")
 	luci.http.write_json(out)
+end
+
+function action_status()
+	local sys = require "luci.sys"
+	local ps = sys.exec("ps | grep '[r]emotebroadcast.lua' | awk '{print $1}' 2>/dev/null") or ""
+	local pid = ps:match("%d+") or ""
+	local nat = sys.exec("iptables -t nat -S SSDPRELAY 2>/dev/null | grep -c '^-A SSDPRELAY'") or "0"
+	nat = nat:match("%d+") or "0"
+	local servers = sys.exec("grep -c '^config server' /etc/config/remotebroadcast 2>/dev/null") or "0"
+	servers = servers:match("%d+") or "0"
+	local log = sys.exec("tail -n 8 /tmp/remotebroadcast.log 2>/dev/null") or ""
+	local uci = require("luci.model.uci").cursor()
+	local enabled = uci:get_first("remotebroadcast", "main", "enabled") or "0"
+	luci.http.prepare_content("application/json")
+	luci.http.write_json({ running = pid ~= "", pid = pid, enabled = enabled, servers = tonumber(servers) or 0, nat = tonumber(nat) or 0, log = log })
 end
