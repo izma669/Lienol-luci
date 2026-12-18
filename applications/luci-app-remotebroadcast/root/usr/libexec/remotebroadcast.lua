@@ -418,7 +418,12 @@ local function main()
             local lf_alive = io.open("/tmp/remotebroadcast.log", "a")
             if lf_alive then lf_alive:write(os.date("%F %T") .. " 广播 alive，服务器数=" .. #servers .. "\n"); lf_alive:close() end
             -- 顺带刷新一次 description（IP/端口可能变）
-            for _, srv in ipairs(servers) do probe(srv) end
+            for _, srv in ipairs(servers) do
+                if not probe(srv) then
+                    local lf_fail = io.open("/tmp/remotebroadcast.log", "a")
+                    if lf_fail then lf_fail:write(os.date("%F %T") .. " 远端描述探测失败 " .. tostring(srv.location) .. "\n"); lf_fail:close() end
+                end
+            end
         end
 
         -- A firewall reload/restart removes the custom nat chain. Rebuild it
