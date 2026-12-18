@@ -334,7 +334,7 @@ local function bye()
     local sock = nixio.socket("inet", "dgram")
     sock:setsockopt("ip", "multicast_ttl", 2)
     local lip = (sh("ip -4 addr show dev br-lan 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1"):gsub("%s+$", ""))
-    if lip ~= "" then pcall(function() sock:setsockopt("ip", "multicast_if", lip) end) end
+    if lip ~= "" then pcall(function() sock:setsockopt("ip", "multicast_if", MULTI, lip) end) end
     for _, srv in ipairs(servers) do
         probe(srv)
         send_notify(sock, srv, "ssdp:byebye")
@@ -368,9 +368,9 @@ local function main()
     sock:setsockopt("ip", "multicast_ttl", 2)
     sock:setsockopt("ip", "multicast_loop", 1)
     if lan_ip ~= "" then
-        pcall(function() sock:setsockopt("ip", "multicast_if", lan_ip) end)
+        pcall(function() sock:setsockopt("ip", "multicast_if", MULTI, lan_ip) end)
     end
-    sock:setsockopt("ip", "add_membership", MULTI)
+    sock:setsockopt("ip", "add_membership", MULTI, lan_ip ~= "" and lan_ip or "0.0.0.0")
     sock:bind("0.0.0.0", PORT)
     sock:setblocking(false)
 
