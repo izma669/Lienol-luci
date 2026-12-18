@@ -90,7 +90,7 @@
 			wf:close()
 		end
 
-		local cores = tonumber(luci.sys.exec("nproc")) or tonumber(luci.sys.exec("grep -c ^processor /proc/cpuinfo")) or 1
+		local cores = tonumber(luci.sys.exec("grep -c ^processor /proc/cpuinfo")) or 1
 		local cpu_line = luci.sys.exec("top -b -n1 2>/dev/null | grep '^CPU:'") or ""
 		local cpu_free = tonumber(cpu_line:match("(%d+)%% idle")) or 0
 		local iowait = tonumber(cpu_line:match("(%d+)%% io")) or 0
