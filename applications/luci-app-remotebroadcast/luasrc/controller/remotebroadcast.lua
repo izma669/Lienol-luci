@@ -103,7 +103,7 @@ function action_status()
 	servers = servers:match("%d+") or "0"
 	local log = sys.exec("tail -n 8 /tmp/remotebroadcast.log 2>/dev/null") or ""
 	local uci = require("luci.model.uci").cursor()
-	local enabled = uci:get_first("remotebroadcast", "main", "enabled") or "0"
+	local enabled = uci:get("remotebroadcast", "main", "enabled") or uci:get_first("remotebroadcast", "relay", "enabled") or "0"
 	luci.http.prepare_content("application/json")
 	luci.http.write_json({ running = pid ~= "", pid = pid, enabled = enabled, servers = tonumber(servers) or 0, nat = tonumber(nat) or 0, log = log })
 end
