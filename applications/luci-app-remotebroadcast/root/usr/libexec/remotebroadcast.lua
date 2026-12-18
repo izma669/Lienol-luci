@@ -334,6 +334,8 @@ local function bye()
     local sock = nixio.socket("inet", "dgram")
     sock:setsockopt("ip", "multicast_ttl", 2)
     local lip = (sh("ip -4 addr show dev br-lan 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1"):gsub("%s+$", ""))
+    -- nixio 的 IP_MULTICAST_IF 必须传 (组播地址, 接口地址)；只传接口地址时
+    -- 内核会走默认路由（pppoe-wan），局域网收不到 SSDP NOTIFY。
     if lip ~= "" then pcall(function() sock:setsockopt("ip", "multicast_if", MULTI, lip) end) end
     for _, srv in ipairs(servers) do
         probe(srv)
@@ -368,6 +370,8 @@ local function main()
     sock:setsockopt("ip", "multicast_ttl", 2)
     sock:setsockopt("ip", "multicast_loop", 1)
     if lan_ip ~= "" then
+    -- nixio 的 IP_MULTICAST_IF 必须传 (组播地址, 接口地址)；只传接口地址时
+    -- 内核会走默认路由（pppoe-wan），局域网收不到 SSDP NOTIFY。
         pcall(function() sock:setsockopt("ip", "multicast_if", MULTI, lan_ip) end)
     end
     sock:setsockopt("ip", "add_membership", MULTI, lan_ip ~= "" and lan_ip or "0.0.0.0")
