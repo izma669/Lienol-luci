@@ -763,7 +763,7 @@
 				var lh = [];
 				for (var li = 0; li < 3; li++)
 					lh.push('<span style="color:#333;">' + lb[li] + ' </span><span style="color:' + lc(lv[li]) + ';font-weight:600;">' + lv[li].toFixed(2) + '</span>');
-				e.innerHTML = lh.join(' ｜ ') + ' <span style="color:#888;">(1核心等于1.00)</span>';
+				e.innerHTML = lh.join(' ｜ ') + ' <span style="color:#888;">(超过总核心数的任务需要排队)</span>';
 			}
 				
 			if (e = document.getElementById('cpuused')) {
