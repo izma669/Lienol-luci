@@ -388,7 +388,7 @@ local function main()
     local last_nat = 0
     -- SSDP alive 间隔：10 秒。SSDP 是局域网发现协议，必须短间隔刷新；
     -- 原 600 秒间隔会让 Windows/DLNA 客户端把服务器缓存过期后移除。
-    local smallest = 10
+    local smallest = 5
     for _, srv in ipairs(servers) do
         if srv.interval < smallest then smallest = srv.interval end
     end
