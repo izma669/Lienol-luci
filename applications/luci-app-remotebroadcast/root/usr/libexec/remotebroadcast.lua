@@ -386,7 +386,9 @@ local function main()
 
     local last = os.time()
     local last_nat = 0
-    local smallest = 600
+    -- SSDP alive 间隔：60 秒。原 600 秒对客户端缓存过长，丢一个包就可能在
+    -- Windows/DLNA 列表里消失；60 秒刷新更稳。
+    local smallest = 60
     for _, srv in ipairs(servers) do
         if srv.interval < smallest then smallest = srv.interval end
     end
