@@ -36,14 +36,34 @@ function o.cfgvalue(self, section)
 	return '<div style="white-space:pre-line;line-height:1.7;color:#555;">' .. out .. '</div>'
 end
 
-o = s:taboption("output", Value, "device", translate("输出设备"))
+o = s:taboption("output", ListValue, "device", translate("输出设备"))
 o.default = "hw:Headset,0"
 o.rmempty = false
-o.description = translate("当前 USB 声卡，例如 hw:Headset,0。")
+o.description = translate("由声卡检测动态生成；保存&应用后写入 /etc/asound.conf。")
 
-o = s:taboption("output", Value, "card", translate("声卡名"))
-o.default = "Headset"
-o.rmempty = false
+local audiomix_cards = luci.sys.exec("cat /proc/asound/cards 2>/dev/null") or ""
+local audiomix_seen = {}
+for num, name in audiomix_cards:gmatch("(%d+) %[([^%]]+)%]") do
+    name = name:gsub("%s+$", "")
+    if name ~= "Loopback" then
+        local dev = "hw:" .. name .. ",0"
+        if not audiomix_seen[dev] then
+            o:value(dev, string.format("%s（card %s）", name, num))
+            audiomix_seen[dev] = true
+        end
+    end
+end
+local audiomix_cur = luci.model.uci.cursor():get("audiomix", "main", "device")
+if audiomix_cur and audiomix_cur ~= "" and not audiomix_seen[audiomix_cur] then
+    o:value(audiomix_cur, audiomix_cur .. "（当前）")
+end
+function o.write(self, section, value)
+    self.map:set(section, "device", value)
+    local card = value:match("^hw:(.+),%d+$") or value:match("^hw:(.+),")
+    if card and card ~= "" then
+        self.map:set(section, "card", card)
+    end
+end
 
 o = s:taboption("output", DummyValue, "_volume", translate("硬件音量"))
 o.rawhtml = true

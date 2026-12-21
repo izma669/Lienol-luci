@@ -13,6 +13,9 @@ case "$RATE" in 44100|48000) ;; *) RATE=48000 ;; esac
 case "$FORMAT" in S16_LE|S24_LE|S32_LE) ;; *) FORMAT=S16_LE ;; esac
 case "$RESAMPLE" in none|off|0) RESAMPLE=none ;; *) RESAMPLE=auto ;; esac
 
+BOOT_MODE=0
+case "${1:-}" in --boot|boot) BOOT_MODE=1 ;; esac
+
 dmix_pcm() {
 cat <<EOF
     type dmix
@@ -84,8 +87,10 @@ $GMRENDER_BODY
 ctl.!default { type hw; card $CARD }
 EOF
 
-/etc/init.d/owntone restart >/dev/null 2>&1
-/etc/init.d/shairport-sync restart >/dev/null 2>&1
-/etc/init.d/gmediarender restart >/dev/null 2>&1
+if [ "$BOOT_MODE" = "0" ]; then
+	/etc/init.d/owntone restart >/dev/null 2>&1
+	/etc/init.d/shairport-sync restart >/dev/null 2>&1
+	/etc/init.d/gmediarender restart >/dev/null 2>&1
+fi
 logger -t audiomix "applied $DEVICE $RATE $FORMAT resample=$RESAMPLE"
 exit 0
