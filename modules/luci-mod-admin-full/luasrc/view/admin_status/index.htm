@@ -65,7 +65,12 @@
 				local pct = mem_total_kb > 0 and (rss_kb * 100 / mem_total_kb) or 0
 				mem_str = string.format("%.1f MB (%.1f%%)", mb, pct)
 			elseif vsz and vsz ~= "" then
-				mem_str = vsz
+				local vnum = tonumber(vsz)
+				if vnum then
+					mem_str = string.format("%.1f MB", vnum / 1024)
+				else
+					mem_str = vsz
+				end
 			end
 			local core_str = "-"
 			local pf2 = io.open("/proc/" .. pid .. "/stat", "r")
@@ -817,7 +822,7 @@
 					e.innerHTML = '-';
 				} else {
 					var th = '<table style="width:100%;table-layout:fixed;border-collapse:collapse;margin:0;font-variant-numeric:tabular-nums;">' +
-						'<colgroup><col style="width:48px;" /><col style="width:58px;" /><col /><col style="width:165px;" /></colgroup>';
+						'<colgroup><col style="width:48px;" /><col style="width:58px;" /><col style="width:158px;" /><col /></colgroup>';
 					for (var ti = 0; ti < list.length; ti++) {
 						var it = list[ti];
 						var cmdText = it.cmd + ' (' + it.pid + ')';
@@ -826,8 +831,8 @@
 						th += '<tr>' +
 							'<td style="padding:1px 8px 1px 0;text-align:right;font-weight:bold;white-space:nowrap;border:none;">' + it.cpu + '%</td>' +
 							'<td style="padding:1px 8px 1px 0;text-align:left;color:#0077cc;font-weight:bold;white-space:nowrap;border:none;">' + coreText + '</td>' +
-							'<td style="padding:1px 8px 1px 0;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:none;" title="' + cmdText.replace(/"/g, '&quot;') + '">' + cmdText + '</td>' +
-							'<td style="padding:1px 0;text-align:left;color:#666;white-space:nowrap;border:none;">' + memText + '</td>' +
+							'<td style="padding:1px 10px 1px 0;text-align:left;color:#666;white-space:nowrap;border:none;">' + memText + '</td>' +
+							'<td style="padding:1px 0;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:none;" title="' + cmdText.replace(/"/g, '&quot;') + '">' + cmdText + '</td>' +
 							'</tr>';
 					}
 					th += '</table>';
