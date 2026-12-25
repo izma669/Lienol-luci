@@ -28,4 +28,5 @@ fi
 
 rm -f /usr/lib/lua/luci/view/admin_status/index_x86.htm
 rm -f /usr/lib/lua/luci/view/admin_status/index_arm.htm
+[ -x /etc/init.d/netbuf_irq ] && /etc/init.d/netbuf_irq enable
 exit 0

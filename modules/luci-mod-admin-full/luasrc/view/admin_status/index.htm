@@ -47,9 +47,44 @@
 		):match("%d+")) or 4096
 
 		local cputop = {}
-		local toptxt = luci.sys.exec("top -b -n1 2>/dev/null | awk 'NR>4 && $1 ~ /^[0-9]+$/ { print $1 \"|\" $7 \"|\" $8; if (++n == 3) exit }'") or ""
-		for pid, cpu, cmd in toptxt:gmatch("(%d+)|(%d+)%%|([^\n]+)") do
-			cputop[#cputop + 1] = { pid = tonumber(pid), cpu = tonumber(cpu), cmd = cmd }
+		local mem_total_kb = (meminfo.total or 0) / 1024
+		local toptxt = luci.sys.exec("top -b -n1 2>/dev/null | awk 'NR>4 && $1 ~ /^[0-9]+$/ { print $1 \"|\" $5 \"|\" $7 \"|\" $8; if (++n == 5) exit }'") or ""
+		for pid, vsz, cpu, cmd in toptxt:gmatch("(%d+)|([^|]+)|(%d+)%%|([^\n]+)") do
+			local rss_kb = nil
+			local sf = io.open("/proc/" .. pid .. "/status", "r")
+			if sf then
+				for line in sf:lines() do
+					local v = line:match("^VmRSS:%s*(%d+)%s*kB")
+					if v then rss_kb = tonumber(v); break end
+				end
+				sf:close()
+			end
+			local mem_str = ""
+			if rss_kb and rss_kb > 0 then
+				local mb = rss_kb / 1024
+				local pct = mem_total_kb > 0 and (rss_kb * 100 / mem_total_kb) or 0
+				mem_str = string.format("%.1f MB (%.1f%%)", mb, pct)
+			elseif vsz and vsz ~= "" then
+				mem_str = vsz
+			end
+			local core_str = "-"
+			local pf2 = io.open("/proc/" .. pid .. "/stat", "r")
+			if pf2 then
+				local sline = pf2:read("*a") or ""
+				pf2:close()
+				local after = sline:match("%)%s+(.+)$")
+				if after then
+					local idx = 0
+					for tok in after:gmatch("%S+") do
+						idx = idx + 1
+						if idx == 37 then
+							if tok:match("^%d+$") then core_str = "CPU" .. tok end
+							break
+						end
+					end
+				end
+			end
+			cputop[#cputop + 1] = { pid = tonumber(pid), cpu = tonumber(cpu), core = core_str, mem = mem_str, cmd = cmd }
 		end
 
 		local percpu = {}
@@ -163,7 +198,7 @@
 
 <%+header%>
 
-<script type="text/javascript" src="<%=resource%>/cbi.js"></script>
+<script type="text/javascript" src="<%=resource%>/cbi.js?v=git-ad65d48"></script>
 <script type="text/javascript">//<![CDATA[
 	function progressbar(v, m)
 	{
@@ -777,10 +812,27 @@
 				e.innerHTML = iv + " %";
 			}
 			if (e = document.getElementById('cputop')) {
-				var th = '';
-				for (var ti = 0; ti < (info.cputop || []).length; ti++)
-					th += info.cputop[ti].cpu + '% ' + info.cputop[ti].cmd + ' (' + info.cputop[ti].pid + ')<br />';
-				e.innerHTML = th || '-';
+				var list = info.cputop || [];
+				if (!list.length) {
+					e.innerHTML = '-';
+				} else {
+					var th = '<table style="width:100%;table-layout:fixed;border-collapse:collapse;margin:0;font-variant-numeric:tabular-nums;">' +
+						'<colgroup><col style="width:48px;" /><col style="width:58px;" /><col /><col style="width:165px;" /></colgroup>';
+					for (var ti = 0; ti < list.length; ti++) {
+						var it = list[ti];
+						var cmdText = it.cmd + ' (' + it.pid + ')';
+						var memText = it.mem ? ('内存 ' + it.mem) : '-';
+						var coreText = it.core || '-';
+						th += '<tr>' +
+							'<td style="padding:1px 8px 1px 0;text-align:right;font-weight:bold;white-space:nowrap;border:none;">' + it.cpu + '%</td>' +
+							'<td style="padding:1px 8px 1px 0;text-align:left;color:#0077cc;font-weight:bold;white-space:nowrap;border:none;">' + coreText + '</td>' +
+							'<td style="padding:1px 8px 1px 0;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:none;" title="' + cmdText.replace(/"/g, '&quot;') + '">' + cmdText + '</td>' +
+							'<td style="padding:1px 0;text-align:left;color:#666;white-space:nowrap;border:none;">' + memText + '</td>' +
+							'</tr>';
+					}
+					th += '</table>';
+					e.innerHTML = th;
+				}
 			}
 			if (e = document.getElementById('percpu')) {
 				var pc = info.percpu || [];
@@ -825,48 +877,193 @@
 	);
 //]]></script>
 
+<style type="text/css">
+table.overview-kv-table > tbody > tr > td:first-child,
+table.overview-kv-table > tr > td:first-child {
+	width: 140px;
+	min-width: 140px;
+	max-width: 140px;
+	white-space: nowrap;
+}
+</style>
+
 <h2 name="content"><%:Status%></h2>
 
 <fieldset class="cbi-section">
 	<legend><%:System%></legend>
 
-	<table width="100%" cellspacing="10">
-		<tr><td width="33%"><%:Hostname%></td><td><%=luci.sys.hostname() or "?"%></td></tr>
-		<tr><td width="33%"><%:Model%></td><td><%=pcdata(boardinfo.model or "?")%></td></tr>
-		<tr><td width="33%"><%:Architecture%></td><td><%=pcdata(boardinfo.system or "?")%> x <%=luci.sys.exec("cat /proc/cpuinfo | grep 'processor' | wc -l") or "1"%></td></tr>
-		<tr><td width="33%"><%:Target Platform%></td><td><%=pcdata(boardinfo.release.target or "?")%></td></tr>
-		<tr><td width="33%"><%:Firmware Version%></td><td>
+	<table class="overview-kv-table" width="100%" cellspacing="10">
+		<tr><td width="140"><%:Hostname%></td><td><%=luci.sys.hostname() or "?"%></td></tr>
+		<tr><td width="140"><%:Model%></td><td><%=pcdata(boardinfo.model or "?")%></td></tr>
+		<tr><td width="140"><%:Architecture%></td><td><%=pcdata(boardinfo.system or "?")%> x <%=luci.sys.exec("cat /proc/cpuinfo | grep 'processor' | wc -l") or "1"%></td></tr>
+		<tr><td width="140"><%:Target Platform%></td><td><%=pcdata(boardinfo.release.target or "?")%></td></tr>
+		<tr><td width="140"><%:Firmware Version%></td><td>
 			<%=pcdata(ver.distname)%> <%=pcdata(ver.distversion)%> /
 			<%=pcdata(ver.luciname)%> (<%=pcdata(ver.luciversion)%>)
 		</td></tr>
-		<tr><td width="33%"><%:Kernel Version%></td><td><%=unameinfo.release or "?"%></td></tr>
-		<tr><td width="33%"><%:Local Time%></td><td id="localtime">-</td></tr>
-		<tr><td width="33%"><%:Uptime%></td><td id="uptime">-</td></tr>
-		<tr><td width="33%" title="运行队列 + 不可中断等待任务的平均数量，不是 CPU 百分比；持续高于 CPU 核心数说明有任务排队">CPU任务队列</td><td id="loadavg">-</td></tr>
-		<tr><td width="33%">CPU 状态</td><td>
-			<div style="display:flex;gap:32px;align-items:flex-start;">
-				<div>
-					<div style="font-size:13px;color:#333;">CPU 使用率：<span id="cpuused" style="font-weight:600;">-</span> ｜ 等待磁盘 I/O：<span id="iowait" style="font-weight:600;">-</span></div>
-					<div style="font-size:12px;color:#888;margin-top:6px;">核心占用</div>
-					<div id="percpu" style="font-size:12px;line-height:1.5;">-</div>
-				</div>
-				<div>
-					<div style="font-size:12px;color:#888;">进程使用率</div>
-					<div id="cputop" style="font-size:13px;line-height:1.5;">-</div>
-				</div>
-			</div>
+		<tr><td width="140"><%:Kernel Version%></td><td><%=unameinfo.release or "?"%></td></tr>
+		<tr><td width="140"><%:Local Time%></td><td id="localtime">-</td></tr>
+		<tr><td width="140"><%:Uptime%></td><td id="uptime">-</td></tr>
+		<tr><td width="140" title="运行队列 + 不可中断等待任务的平均数量，不是 CPU 百分比；持续高于 CPU 核心数说明有任务排队">CPU任务队列</td><td id="loadavg">-</td></tr>
+		<tr><td width="140" style="vertical-align:top;">系统进程TOP 5</td><td>
+			<div id="cputop" style="font-size:13px;line-height:1.6;width:100%;">-</div>
 		</td></tr>
 	</table>
+</fieldset>
+
+<fieldset class="cbi-section" id="cbi-overview-irq" style="border-top:1px solid #d8d8d8;border-bottom:1px solid #d8d8d8;padding:10px 0 12px 0;margin:10px 0 14px 0;">
+	<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:4px 2px 8px 2px;">
+		<div style="display:flex;align-items:baseline;flex-wrap:wrap;gap:10px;">
+			<span style="font-size:16px;font-weight:bold;color:#333;">IRQ中断</span>
+			<span style="font-size:12px;color:#777;">
+				<strong style="color:#0077cc;">蓝色 (+N/s) 硬中断</strong> ｜ <strong style="color:#d97706;">橙色 (+N/s) 软中断</strong>（每 2 秒刷新）
+			</span>
+		</div>
+		<div>
+			<a class="cbi-button cbi-button-neutral" style="padding:2px 10px;font-size:12px;line-height:1.6;text-decoration:none;" href="<%=url("admin/network/network")%>#cbi-network-globals">手动绑核 / 缓冲调优 &rsaquo;</a>
+		</div>
+	</div>
+	<table class="cbi-section-table" id="irq-stats-table" style="width:100%;table-layout:fixed;font-size:12px;margin:0;font-variant-numeric:tabular-nums;">
+		<colgroup>
+			<col style="width:185px;" />
+			<col style="width:118px;" />
+			<col style="width:82px;" />
+			<col />
+			<col />
+			<col />
+			<col />
+		</colgroup>
+		<thead>
+			<tr class="cbi-section-table-titles">
+				<th style="text-align:left;padding:4px 6px;white-space:nowrap;">设备 / 中断类型</th>
+				<th style="text-align:left;padding:4px 6px;white-space:nowrap;">IRQ</th>
+				<th style="text-align:left;padding:4px 6px;white-space:nowrap;">绑核</th>
+				<th style="text-align:left;padding:4px 6px;white-space:nowrap;">CPU0 <span id="irq-cpu-pct-0" style="font-weight:normal;margin-left:2px;display:inline-block;min-width:34px;"></span></th>
+				<th style="text-align:left;padding:4px 6px;white-space:nowrap;">CPU1 <span id="irq-cpu-pct-1" style="font-weight:normal;margin-left:2px;display:inline-block;min-width:34px;"></span></th>
+				<th style="text-align:left;padding:4px 6px;white-space:nowrap;">CPU2 <span id="irq-cpu-pct-2" style="font-weight:normal;margin-left:2px;display:inline-block;min-width:34px;"></span></th>
+				<th style="text-align:left;padding:4px 6px;white-space:nowrap;">CPU3 <span id="irq-cpu-pct-3" style="font-weight:normal;margin-left:2px;display:inline-block;min-width:34px;"></span></th>
+			</tr>
+		</thead>
+		<tbody id="irq-stats-body">
+			<tr class="cbi-section-table-row"><td colspan="7" style="padding:4px 6px;">加载中...</td></tr>
+		</tbody>
+	</table>
+	<script type="text/javascript">//<![CDATA[
+			(function() {
+				var prev = null;
+				var prevTs = 0;
+
+				function fmtNum(n) {
+					n = Number(n) || 0;
+					if (n >= 100000000) return (n / 100000000).toFixed(2) + '亿';
+					if (n >= 10000) return (n / 10000).toFixed(1) + '万';
+					return String(n);
+				}
+
+				function fmtCell(cur, old, dt, rateColor) {
+					var text = fmtNum(cur);
+					if (old !== null && dt > 0) {
+						var diff = cur - old;
+						if (diff > 0) {
+							var rate = Math.round(diff / dt);
+							text += ' <strong style="color:' + rateColor + ';">(+' + rate + '/s)</strong>';
+						}
+					}
+					return text;
+				}
+
+				function sumHw(data) {
+					var s = [0, 0, 0, 0];
+					var hw = ['eth', 'wifi2g', 'wifi5g'];
+					for (var i = 0; i < hw.length; i++) {
+						var it = data && data[hw[i]];
+						if (it && it.cpus) {
+							for (var c = 0; c < 4; c++) s[c] += (Number(it.cpus[c]) || 0);
+						}
+					}
+					return s;
+				}
+
+				function render(data) {
+					var now = Date.now();
+					var dt = prevTs ? Math.max(0.5, (now - prevTs) / 1000) : 0;
+
+					if (data.cpu_stat && data.cpu_stat.length) {
+						for (var i = 0; i < data.cpu_stat.length; i++) {
+							var el = document.getElementById('irq-cpu-pct-' + i);
+							if (!el) continue;
+							var pct = null;
+							if (prev && prev.cpu_stat && prev.cpu_stat[i]) {
+								var dTotal = data.cpu_stat[i][0] - prev.cpu_stat[i][0];
+								var dIdle = data.cpu_stat[i][1] - prev.cpu_stat[i][1];
+								if (dTotal > 0) {
+									pct = Math.max(0, Math.min(100, Math.round((dTotal - dIdle) * 100 / dTotal)));
+								}
+							}
+							if (pct === null) {
+								el.innerHTML = '<span style="padding:1px 4px;border:1px solid #ccc;border-radius:3px;background:#f5f5f5;color:#666;">--</span>';
+							} else {
+								var color = pct >= 80 ? '#d32f2f' : (pct >= 50 ? '#e67e22' : '#2e7d32');
+								el.innerHTML = '<span style="padding:1px 4px;border:1px solid ' + color + ';border-radius:3px;background:#fff;color:' + color + ';font-weight:bold;">' + pct + '%</span>';
+							}
+						}
+					}
+
+					var keys = ['eth', 'wifi2g', 'wifi5g', 'net_rx', 'net_tx'];
+					var tbody = document.getElementById('irq-stats-body');
+					if (!tbody) return;
+					var html = '';
+					for (var k = 0; k < keys.length; k++) {
+						var key = keys[k];
+						var item = data[key];
+						if (!item) continue;
+						var isSoft = (key === 'net_rx' || key === 'net_tx');
+						var rateColor = isSoft ? '#d97706' : '#0077cc';
+						var labelStyle = isSoft ? 'color:#b45309;' : 'color:#005a9e;';
+						var oldItem = prev ? prev[key] : null;
+						html += '<tr class="cbi-section-table-row cbi-rowstyle-' + ((k % 2) + 1) + '">' +
+							'<td style="text-align:left;padding:3px 6px;white-space:nowrap;"><strong style="' + labelStyle + '">' + item.label + '</strong></td>' +
+							'<td style="text-align:left;padding:3px 6px;white-space:nowrap;">' + item.irqs + '</td>' +
+							'<td style="text-align:left;padding:3px 6px;white-space:nowrap;">' + item.affinity + '</td>';
+						for (var c = 0; c < 4; c++) {
+							var oldVal = (oldItem && oldItem.cpus) ? oldItem.cpus[c] : null;
+							html += '<td style="text-align:left;padding:3px 6px;white-space:nowrap;">' + fmtCell(item.cpus[c], oldVal, dt, rateColor) + '</td>';
+						}
+						html += '</tr>';
+					}
+
+					var curSum = sumHw(data);
+					var oldSum = prev ? sumHw(prev) : null;
+					html += '<tr class="cbi-section-table-row" style="background:#eef5fb;border-top:2px solid #b8d4ea;font-weight:bold;">' +
+						'<td style="text-align:left;padding:3px 6px;color:#005a9e;white-space:nowrap;">网络硬中断合计</td>' +
+						'<td style="text-align:left;padding:3px 6px;white-space:nowrap;">有线+2.4G+5G</td>' +
+						'<td style="text-align:left;padding:3px 6px;white-space:nowrap;">汇总</td>';
+					for (var c = 0; c < 4; c++) {
+						var oldVal = oldSum ? oldSum[c] : null;
+						html += '<td style="text-align:left;padding:3px 6px;white-space:nowrap;">' + fmtCell(curSum[c], oldVal, dt, '#0077cc') + '</td>';
+					}
+					html += '</tr>';
+
+					tbody.innerHTML = html;
+					prev = data;
+					prevTs = now;
+				}
+
+				XHR.poll(2, '<%=url("admin/network/irq_status")%>', null, function(x, data) {
+					if (data) render(data);
+				});
+			})();
+			//]]></script>
 </fieldset>
 
 <fieldset class="cbi-section">
 	<legend><%:Total Available%></legend>
 
-	<table width="100%" cellspacing="10">
-		<!-- <tr><td width="33%">CPU</td><td id="cpu_free">-</td></tr> -->
-		<tr><td width="33%"><%:Memory%></td><td id="memtotal">-</td></tr>
+	<table class="overview-kv-table" width="100%" cellspacing="10">
+		<!-- <tr><td width="140">CPU</td><td id="cpu_free">-</td></tr> -->
+		<tr><td width="140"><%:Memory%></td><td id="memtotal">-</td></tr>
 		<% if swapinfo.total > 0 then %>
-			<tr><td width="33%"><%:Swap%></td><td id="swaptotal">-</td></tr>
+			<tr><td width="140"><%:Swap%></td><td id="swaptotal">-</td></tr>
 		<% end %>
 	</table>
 </fieldset>
@@ -874,22 +1071,22 @@
 <fieldset class="cbi-section">
 	<legend><%:Network%></legend>
 
-	<table width="100%" cellspacing="10">
-		<tr><td width="33%" style="vertical-align:top"><%:IPv4 WAN Status%></td><td>
+	<table class="overview-kv-table" width="100%" cellspacing="10">
+		<tr><td width="140" style="vertical-align:top"><%:IPv4 WAN Status%></td><td>
 			<table><tr>
 				<td id="wan4_i" style="width:16px; text-align:center; padding:3px"><img draggable="false" src="<%=resource%>/icons/ethernet_disabled.png" /><br /><small>?</small></td>
 				<td id="wan4_s" style="vertical-align:middle; padding: 3px"><em><%:Collecting data...%></em></td>
 			</tr></table>
 		</td></tr>
 		<% if has_ipv6 then %>
-		<tr id="ipv6_status"><td width="33%" style="vertical-align:top"><%:IPv6 WAN Status%></td><td>
+		<tr id="ipv6_status"><td width="140" style="vertical-align:top"><%:IPv6 WAN Status%></td><td>
 			<table><tr>
 				<td id="wan6_i" style="width:16px; text-align:center; padding:3px"><img draggable="false" src="<%=resource%>/icons/ethernet_disabled.png" /><br /><small>?</small></td>
 				<td id="wan6_s" style="vertical-align:middle; padding: 3px"><em><%:Collecting data...%></em></td>
 			</tr></table>
 		</td></tr>
 		<% end %>
-		<tr><td width="33%"><%:Active Connections%></td><td id="conns">-</td></tr>
+		<tr><td width="140"><%:Active Connections%></td><td id="conns">-</td></tr>
 	</table>
 </fieldset>
 

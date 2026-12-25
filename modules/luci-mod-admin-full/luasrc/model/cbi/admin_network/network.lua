@@ -105,7 +105,7 @@ end
 
 local packet_steering = fs.access("/usr/libexec/network/packet-steering.sh") or fs.access("/usr/libexec/network/packet-steering.uc")
 local network = require "luci.model.network"
-if network:has_ipv6() or packet_steering then
+do
 	local s = m:section(NamedSection, "globals", "globals", translate("Global network options"))
 
 	if network:has_ipv6() then
@@ -133,7 +133,59 @@ if network:has_ipv6() or packet_steering then
 		o:depends("packet_steering", "2")
 		o.datatype = "uinteger"
 	end
+	local o_rmem = s:option(Value, "net_rmem_max", "内核接收缓冲区上限 (rmem_max，字节)",
+		"单个 Socket 最大接收缓冲。系统默认 163840 (160KB)；推荐：128MB内存填 524288 (512KB)，256~512MB内存/5G大流量或BBR填 1048576 (1MB) ~ 2097152 (2MB)，留空恢复默认。")
+	o_rmem.datatype = "range(163840, 16777216)"
+	o_rmem.placeholder = "1048576"
+	o_rmem.rmempty = true
+
+	local o_wmem = s:option(Value, "net_wmem_max", "内核发送缓冲区上限 (wmem_max，字节)",
+		"单个 Socket 最大发送缓冲。建议与接收缓冲一致：5G大流量/BBR推荐 1048576 (1MB)，高并发/千兆内网传文件可填 2097152 (2MB)，留空恢复默认 163840。")
+	o_wmem.datatype = "range(163840, 16777216)"
+	o_wmem.placeholder = "1048576"
+	o_wmem.rmempty = true
+
+	local o_backlog = s:option(Value, "net_backlog", "网卡收包队列长度 (netdev_max_backlog)",
+		"突发大流量时内核待处理数据包队列长度。系统默认 1000；推荐：多设备并发/5G大流量填 2000 ~ 4000，留空恢复默认 1000。")
+	o_backlog.datatype = "range(500, 16384)"
+	o_backlog.placeholder = "2000"
+	o_backlog.rmempty = true
+
+	local o_eth = s:option(ListValue, "irq_cpu_eth", "有线网卡 IRQ 绑定 CPU (edma)",
+		"手动指定有线网口硬中断运行核心。推荐：CPU1（把 CPU0 留给系统与后台插件），或选“多核轮询”把 20 个收发队列分散到 4 个核心。")
+	o_eth:value("", "系统默认 (CPU0)")
+	o_eth:value("1", "CPU0")
+	o_eth:value("2", "CPU1 (推荐)")
+	o_eth:value("4", "CPU2")
+	o_eth:value("8", "CPU3")
+	o_eth:value("roundrobin", "多核轮询 (CPU0~CPU3 均匀分散)")
+	o_eth.rmempty = true
+
+	local o_5g = s:option(ListValue, "irq_cpu_wifi5g", "无线 5G IRQ 绑定 CPU (ath10k)",
+		"手动指定 5G Wi-Fi 硬中断运行核心。推荐：CPU2（大流量峰值独占一个核心，把 CPU0 留给系统与 OwnTone 等后台插件）。")
+	o_5g:value("", "系统默认 (CPU0)")
+	o_5g:value("1", "CPU0")
+	o_5g:value("2", "CPU1")
+	o_5g:value("4", "CPU2 (推荐)")
+	o_5g:value("8", "CPU3")
+	o_5g.rmempty = true
+
+	local o_2g = s:option(ListValue, "irq_cpu_wifi2g", "无线 2.4G IRQ 绑定 CPU (ath10k)",
+		"手动指定 2.4G Wi-Fi 硬中断运行核心。推荐：CPU3（与有线 CPU1、5G CPU2 分开，避免抢核）。")
+	o_2g:value("", "系统默认 (CPU0)")
+	o_2g:value("1", "CPU0")
+	o_2g:value("2", "CPU1")
+	o_2g:value("4", "CPU2")
+	o_2g:value("8", "CPU3 (推荐)")
+	o_2g.rmempty = true
+
+	m.pageaction = true
 end
 
+
+m.on_after_commit = function(self)
+	os.execute("/usr/libexec/network/apply-netbuf.sh >/dev/null 2>&1")
+	os.execute("/usr/libexec/network/apply-irq.sh >/dev/null 2>&1")
+end
 
 return m
