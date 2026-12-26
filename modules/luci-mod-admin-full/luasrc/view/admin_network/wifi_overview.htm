@@ -64,29 +64,54 @@
 
 	function wifirate(bss, rx) {
 		var p = rx ? 'rx_' : 'tx_',
-		    s = '%.1f <%:Mbit/s%>, %d<%:MHz%>'
-					.format(bss[p+'rate'] / 1000, bss[p+'mhz']),
+		    rate = bss[p+'rate'],
 		    ht = bss[p+'ht'], vht = bss[p+'vht'],
 			mhz = bss[p+'mhz'], nss = bss[p+'nss'],
 			mcs = bss[p+'mcs'], sgi = bss[p+'short_gi'],
 			he = bss[p+'he'], he_gi = bss[p+'he_gi'],
 			he_dcm = bss[p+'he_dcm'];
 
+		var raw = '%.1f <%:Mbit/s%>, %d<%:MHz%>'.format((rate || 0) / 1000, mhz || 0);
 		if (ht || vht) {
-			if (vht) s += ', VHT-MCS %d'.format(mcs);
-			if (nss) s += ', VHT-NSS %d'.format(nss);
-			if (ht)  s += ', MCS %s'.format(mcs);
-			if (sgi) s += ', <%:Short GI%>';
+			if (vht) raw += ', VHT-MCS %d'.format(mcs);
+			if (nss) raw += ', VHT-NSS %d'.format(nss);
+			if (ht)  raw += ', MCS %s'.format(mcs);
+			if (sgi) raw += ', <%:Short GI%>';
 		}
-		
 		if (he) {
-			s += ', HE-MCS %d'.format(mcs);
-			if (nss) s += ', HE-NSS %d'.format(nss);
-			if (he_gi) s += ', HE-GI %d'.format(he_gi);
-			if (he_dcm) s += ', HE-DCM %d'.format(he_dcm);
+			raw += ', HE-MCS %d'.format(mcs);
+			if (nss) raw += ', HE-NSS %d'.format(nss);
+			if (he_gi) raw += ', HE-GI %d'.format(he_gi);
+			if (he_dcm) raw += ', HE-DCM %d'.format(he_dcm);
 		}
 
-		return s;
+		var rateStr = (rate && rate > 0) ? ('%.1f Mbps'.format(rate / 1000)) : '-';
+		var meta = [];
+		if (mhz) meta.push(mhz + 'MHz');
+		if (he) {
+			meta.push('HE-MCS' + mcs);
+			if (nss) meta.push(nss + '流');
+		} else if (vht) {
+			meta.push('MCS' + mcs);
+			if (nss) meta.push(nss + '流');
+			if (sgi) meta.push('SGI');
+		} else if (ht) {
+			meta.push('MCS' + mcs);
+			if (sgi) meta.push('SGI');
+		}
+
+		var tag = rx ? '收' : '发';
+		var tagBg = rx ? '#e8f3ff' : '#eaf7ec';
+		var tagFg = rx ? '#0066cc' : '#2e7d32';
+		var metaHtml = meta.length
+			? '<span style="color:#777;font-size:12px;margin-left:8px;">' + meta.join(' · ') + '</span>'
+			: '';
+
+		return '<div style="display:flex;align-items:baseline;white-space:nowrap;line-height:1.65;font-variant-numeric:tabular-nums;" title="' + raw.replace(/"/g, '&quot;') + '">' +
+			'<span style="display:inline-block;padding:0 4px;border-radius:3px;font-size:11px;font-weight:bold;background:' + tagBg + ';color:' + tagFg + ';margin-right:6px;">' + tag + '</span>' +
+			'<span style="display:inline-block;min-width:74px;text-align:right;font-weight:bold;color:#333;">' + rateStr + '</span>' +
+			metaHtml +
+			'</div>';
 	}
 
 	function wifi_shutdown(id, toggle) {
@@ -303,14 +328,19 @@
 							tr.insertCell(-1).innerHTML = nowrap(String.format('%h', iw.ssid ? iw.ssid : '?'));
 							tr.insertCell(-1).innerHTML = assoclist[j].bssid;
 
-							var host = hosts[assoclist[j].bssid];
+							var macKey = assoclist[j].bssid || '';
+							var host = hosts[macKey] || hosts[macKey.toUpperCase()] || hosts[macKey.toLowerCase()];
 							if (host)
-								tr.insertCell(-1).innerHTML = String.format(
-									'<div style="max-width:200px;overflow:hidden;text-overflow:ellipsis">%s</div>',
-									((host.name && (host.ipv4 || host.ipv6))
-										? '%h (%s)'.format(host.name, host.ipv4 || host.ipv6)
-										: '%h'.format(host.name || host.ipv4 || host.ipv6)).nobr()
-								);
+							{
+								var ipStr = host.ipv4 || host.ipv6 || '';
+								var nameStr = host.name || '';
+								var hostHtml = '';
+								if (ipStr)
+									hostHtml += '<div style="font-weight:bold;white-space:nowrap;">%h</div>'.format(ipStr);
+								if (nameStr)
+									hostHtml += '<div style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#666;font-size:12px;" title="%h">%h</div>'.format(nameStr, nameStr);
+								tr.insertCell(-1).innerHTML = hostHtml || '?';
+							}
 							else
 								tr.insertCell(-1).innerHTML = '?';
 
@@ -321,9 +351,9 @@
 								assoclist[j].signal, assoclist[j].noise
 							);
 
-							tr.insertCell(-1).innerHTML = nowrap(wifirate(assoclist[j], true)) + '<br />' + nowrap(wifirate(assoclist[j], false));
+							tr.insertCell(-1).innerHTML = wifirate(assoclist[j], true) + wifirate(assoclist[j], false);
 							tr.insertCell(-1).innerHTML = String.format(
-								'<div class="cbi-button cbi-button-remove" onclick="disconnectClient(\'%s\',\'%s\',\'%s\',\'%s\',\'%s\')"><%:Disconnect%></div>',
+								'<div class="cbi-button cbi-button-remove" style="white-space:nowrap;" onclick="disconnectClient(\'%s\',\'%s\',\'%s\',\'%s\',\'%s\')">断开</div>',
 								iw.ifname,
 								assoclist[j].bssid,
 								true,
@@ -434,7 +464,7 @@
 				<th class="cbi-section-table-cell"></th>
 				<th class="cbi-section-table-cell"><%:SSID%></th>
 				<th class="cbi-section-table-cell"><%:MAC-Address%></th>
-				<th class="cbi-section-table-cell"><%:Host%></th>
+				<th class="cbi-section-table-cell">IP / <%:Host%></th>
 				<th class="cbi-section-table-cell"><%:Signal%> / <%:Noise%></th>
 				<th class="cbi-section-table-cell"><%:RX Rate%> / <%:TX Rate%></th>
 				<th class="cbi-section-table-cell"><%:Disconnect%></th>

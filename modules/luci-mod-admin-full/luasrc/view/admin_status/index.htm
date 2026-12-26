@@ -998,10 +998,10 @@ table.overview-kv-table > tr:last-child > td {
 	<legend><%:System%></legend>
 
 	<table class="overview-kv-table" width="100%" cellspacing="10">
-		<tr><td width="140"><%:Hostname%></td><td><%=luci.sys.hostname() or "?"%></td></tr>
+		<tr><td width="140">本地 / 运行时间</td><td><span id="localtime">-</span><span style="color:#999;padding:0 14px;">/</span><span id="uptime">-</span></td></tr>
 		<tr><td width="140">型号 / 架构 / 平台</td><td><%=pcdata(boardinfo.model or "?")%><span style="color:#999;padding:0 14px;">/</span><%=pcdata(boardinfo.system or "?")%> x <%=luci.sys.exec("cat /proc/cpuinfo | grep 'processor' | wc -l") or "1"%><span style="color:#999;padding:0 14px;">/</span><%=pcdata(boardinfo.release.target or "?")%></td></tr>
 		<tr><td width="140">固件 / 内核版本</td><td><%=pcdata(ver.distname)%> <%=pcdata(ver.distversion)%><span style="color:#999;padding:0 14px;">/</span><%=pcdata(ver.luciname)%> (<%=pcdata(ver.luciversion)%>)<span style="color:#999;padding:0 14px;">/</span><%=unameinfo.release or "?"%></td></tr>
-		<tr><td width="140">本地 / 运行时间</td><td><span id="localtime">-</span><span style="color:#999;padding:0 14px;">/</span><span id="uptime">-</span></td></tr>
+		<tr><td width="140" style="padding:6px 10px;">&nbsp;</td><td style="padding:6px 10px;">&nbsp;</td></tr>
 		<tr><td width="140" title="运行队列 + 不可中断等待任务的平均数量，不是 CPU 百分比；持续高于 CPU 核心数说明有任务排队">CPU任务队列</td><td id="loadavg">-</td></tr>
 		<tr><td width="140" style="vertical-align:top;">系统进程TOP 5</td><td>
 			<div id="cputop" style="font-size:13px;line-height:1.6;width:100%;">-</div>
