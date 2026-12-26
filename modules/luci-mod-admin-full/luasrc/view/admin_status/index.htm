@@ -48,7 +48,7 @@
 
 		local cputop = {}
 		local mem_total_kb = (meminfo.total or 0) / 1024
-		local toptxt = luci.sys.exec("top -b -n1 2>/dev/null | awk 'NR>4 && $1 ~ /^[0-9]+$/ { print $1 \"|\" $5 \"|\" $7 \"|\" $8; if (++n == 5) exit }'") or ""
+		local toptxt = luci.sys.exec("top -b -n1 2>/dev/null | awk 'NR>4 && $1 ~ /^[0-9]+$/ && $8 != \"top\" && $8 !~ /\\/top$/ { print $1 \"|\" $5 \"|\" $7 \"|\" $8; if (++n == 5) exit }'") or ""
 		for pid, vsz, cpu, cmd in toptxt:gmatch("(%d+)|([^|]+)|(%d+)%%|([^\n]+)") do
 			local rss_kb = nil
 			local sf = io.open("/proc/" .. pid .. "/status", "r")
@@ -387,6 +387,10 @@
 				}
 
 				ss6.innerHTML = String.format('<small>%s</small>', s);
+				var el6 = document.getElementById("ipv6_status");
+				var el6l = document.getElementById("ipv6_status_label");
+				if (el6) el6.style.display = "";
+				if (el6l) el6l.style.display = "";
 				si6.innerHTML = String.format(
 					'<img draggable="false" src="<%=resource%>/icons/ethernet.png" />' +
 					'<br /><small><a href="%s">%s</a></small>',
@@ -395,7 +399,10 @@
 			}
 			else
 			{
-				document.getElementById("ipv6_status").style.display="none";
+				var el6 = document.getElementById("ipv6_status");
+				var el6l = document.getElementById("ipv6_status_label");
+				if (el6) el6.style.display = "none";
+				if (el6l) el6l.style.display = "none";
 				si6.innerHTML = '<img draggable="false" src="<%=resource%>/icons/ethernet_disabled.png" /><br /><small>?</small>';
 				ss6.innerHTML = '<em><%:Not connected%></em>';
 			}
@@ -520,7 +527,7 @@
 			}
 
 			var ls6 = document.getElementById('lease6_status_table');
-			if (ls6 && info.leases6)
+			if (ls6 && (info.leases6 || info.ipv6_neighbors))
 			{
 				ls6.parentNode.style.display = 'block';
 
@@ -528,34 +535,99 @@
 				while( ls6.rows.length > 1 )
 					ls6.rows[0].parentNode.deleteRow(1);
 
-				for( var i = 0; i < info.leases6.length; i++ )
-				{
-					var timestr;
+				var merged6 = [];
+				var merged6Map = {};
 
-					if (info.leases6[i].expires === false)
+				function addIpv6Entry(key, mac, hostname, ip6, expires) {
+					if (!key) return;
+					var rec = merged6Map[key];
+					if (!rec) {
+						rec = { mac: mac || '?', hostname: '', addrs: [], addrSet: {}, expires: undefined };
+						merged6Map[key] = rec;
+						merged6.push(rec);
+					}
+					if (mac && (!rec.mac || rec.mac === '?'))
+						rec.mac = mac;
+					if (hostname && hostname !== '?' && !rec.hostname)
+						rec.hostname = hostname;
+					if (ip6) {
+						var lk = String(ip6).toLowerCase();
+						if (!rec.addrSet[lk]) {
+							rec.addrSet[lk] = true;
+							rec.addrs.push(String(ip6));
+						}
+					}
+					if (expires !== undefined && rec.expires === undefined)
+						rec.expires = expires;
+				}
+
+				var l6list = info.leases6 || [];
+				for (var i = 0; i < l6list.length; i++)
+				{
+					var l6 = l6list[i];
+					var mac6 = l6.duid ? duid2mac(l6.duid) : null;
+					var key6 = mac6 ? mac6.toUpperCase() : ('duid:' + (l6.duid || i));
+					var addrs6 = [];
+					if (l6.ip6addrs && l6.ip6addrs.length)
+						addrs6 = l6.ip6addrs;
+					else if (l6.ip6addr)
+						addrs6 = [l6.ip6addr];
+
+					if (addrs6.length) {
+						for (var a = 0; a < addrs6.length; a++)
+							addIpv6Entry(key6, mac6 ? mac6.toUpperCase() : (l6.duid || '?'), l6.hostname, addrs6[a], l6.expires);
+					} else {
+						addIpv6Entry(key6, mac6 ? mac6.toUpperCase() : (l6.duid || '?'), l6.hostname, '', l6.expires);
+					}
+				}
+
+				var n6list = info.ipv6_neighbors || [];
+				for (var i = 0; i < n6list.length; i++)
+				{
+					var n6 = n6list[i];
+					var macn = n6.mac ? String(n6.mac).toUpperCase() : '';
+					var keyn = macn || ('ip:' + (n6.dest || i));
+					addIpv6Entry(keyn, macn || '?', null, n6.dest, undefined);
+				}
+
+				for (var i = 0; i < merged6.length; i++)
+				{
+					var item = merged6[i];
+					var timestr;
+					if (item.expires === false)
 						timestr = '<em><%:unlimited%></em>';
-					else if (info.leases6[i].expires <= 0)
+					else if (typeof item.expires === 'number' && item.expires <= 0)
 						timestr = '<em><%:expired%></em>';
+					else if (typeof item.expires === 'number')
+						timestr = String.format('%t', item.expires);
 					else
-						timestr = String.format('%t', info.leases6[i].expires);
+						timestr = '<em>SLAAC</em>';
+
+					var macLower = item.mac ? item.mac.toLowerCase() : '';
+					var host = item.mac ? hosts[item.mac] : null;
+					var dhcpName = mac_hostname[macLower];
+					if (dhcpName === '?') dhcpName = '';
+
+					var dispName = item.hostname || dhcpName || '';
+					var nameHtml;
+					if (!dispName) {
+						nameHtml = (host && (host.name || host.ipv4 || host.ipv6))
+							? '<div style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">%h</div>'.format(host.name || host.ipv4 || host.ipv6)
+							: '?';
+					} else if (host && host.name && dispName != host.name) {
+						nameHtml = '<div style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">%h (%h)</div>'.format(dispName, host.name);
+					} else {
+						nameHtml = '<div style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">%h</div>'.format(dispName);
+					}
 
 					var tr = ls6.rows[0].parentNode.insertRow(-1);
 						tr.className = 'cbi-section-table-row cbi-rowstyle-' + ((i % 2) + 1);
 
-					var host = hosts[duid2mac(info.leases6[i].duid)];
-					if (!info.leases6[i].hostname)
-						tr.insertCell(-1).innerHTML =
-							(host && (host.name || host.ipv4 || host.ipv6))
-								? '<div style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space: nowrap">? (%h)</div>'.format(host.name || host.ipv4 || host.ipv6)
-								: '?';
-					else
-						tr.insertCell(-1).innerHTML =
-							(host && host.name && info.leases6[i].hostname != host.name)
-								? '<div style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space: nowrap">%h (%h)</div>'.format(info.leases6[i].hostname, host.name)
-								: info.leases6[i].hostname;
-
-					tr.insertCell(-1).innerHTML = info.leases6[i].ip6addr;
-					tr.insertCell(-1).innerHTML = info.leases6[i].duid;
+					tr.insertCell(-1).innerHTML = nameHtml;
+					var addrTd = tr.insertCell(-1);
+					addrTd.style.wordBreak = 'break-all';
+					addrTd.innerHTML = item.addrs.length ? item.addrs.join('<br />') : '-';
+					tr.insertCell(-1).innerHTML = item.mac || '?';
 					tr.insertCell(-1).innerHTML = timestr;
 				}
 
@@ -571,38 +643,6 @@
 			}
 			<% end %>
 
-			<% if has_ipv6 then %>
-			var ipv6_neighbors_dom = document.getElementById('ipv6_neighbors_status_table');
-			if (ipv6_neighbors_dom && info.ipv6_neighbors)
-			{
-				ipv6_neighbors_dom.parentNode.style.display = 'block';
-
-				/* clear all rows */
-				while( ipv6_neighbors_dom.rows.length > 1 )
-					ipv6_neighbors_dom.rows[0].parentNode.deleteRow(1);
-
-				for( var i = 0; i < info.ipv6_neighbors.length; i++ )
-				{
-					var tr = ipv6_neighbors_dom.rows[0].parentNode.insertRow(-1);
-						tr.className = 'cbi-section-table-row cbi-rowstyle-' + ((i % 2) + 1);
-
-					tr.insertCell(-1).innerHTML = mac_hostname[info.ipv6_neighbors[i].mac.toLowerCase()] ? mac_hostname[info.ipv6_neighbors[i].mac.toLowerCase()] : '?';
-					tr.insertCell(-1).innerHTML = info.ipv6_neighbors[i].dest;
-					tr.insertCell(-1).innerHTML = info.ipv6_neighbors[i].mac;
-					tr.insertCell(-1).innerHTML = info.ipv6_neighbors[i].iface;
-				}
-
-				if( ipv6_neighbors_dom.rows.length == 1 )
-				{
-					var tr = ipv6_neighbors_dom.rows[0].parentNode.insertRow(-1);
-						tr.className = 'cbi-section-table-row';
-
-					var td = tr.insertCell(-1);
-						td.colSpan = 4;
-				}
-			}
-			<% end %>
-
 			<% if has_wifi then %>
 			var assoclist = [ ];
 
@@ -613,22 +653,26 @@
 				while (ws.rows.length > 0)
 					wsbody.deleteRow(0);
 
-				for (var didx = 0; didx < info.wifinets.length; didx++)
-				{
-					var dev = info.wifinets[didx];
+				function getWifiBandRank(dev) {
+					if (dev && dev.networks && dev.networks.length) {
+						var freq = parseFloat(dev.networks[0].frequency);
+						if (!isNaN(freq) && freq > 0)
+							return freq >= 4 ? 1 : 0;
+					}
+					var nm = (dev && dev.name) ? String(dev.name) : '';
+					if (/802\.11[^ ]*(a|ac)|5\s*g/i.test(nm) && !/b|g/i.test(nm.replace(/5\s*g/i, '')))
+						return 1;
+					return 0;
+				}
 
-					var tr = wsbody.insertRow(-1);
-					var td;
+				function getWifiBandLabel(dev, rank) {
+					if (rank === 0) return '2.4G 无线';
+					if (rank === 1) return '5G 无线';
+					return (dev && dev.name) ? dev.name : '<%:Wireless%>';
+				}
 
-					td = tr.insertCell(-1);
-					td.width     = "33%";
-					td.innerHTML = dev.name;
-					td.style.verticalAlign = "top";
-
-					td = tr.insertCell(-1);
-
+				function buildWifiDevHtml(dev) {
 					var s = '';
-
 					for (var nidx = 0; nidx < dev.networks.length; nidx++)
 					{
 						var net = dev.networks[nidx];
@@ -694,11 +738,56 @@
 							assoclist.push(bss);
 						}
 					}
+					return s || '<em><%:No information available%></em>';
+				}
 
-					if (!s)
-						s = '<em><%:No information available%></em>';
+				var sortedWifi = [];
+				for (var didx = 0; didx < info.wifinets.length; didx++) {
+					sortedWifi.push({ dev: info.wifinets[didx], idx: didx, rank: getWifiBandRank(info.wifinets[didx]) });
+				}
+				sortedWifi.sort(function(a, b) {
+					return (a.rank !== b.rank) ? (a.rank - b.rank) : (a.idx - b.idx);
+				});
 
-					td.innerHTML = s;
+				for (var didx = 0; didx < sortedWifi.length; didx += 2)
+				{
+					var tr = wsbody.insertRow(-1);
+					var leftItem = sortedWifi[didx];
+					var rightItem = (didx + 1 < sortedWifi.length) ? sortedWifi[didx + 1] : null;
+
+					var tdL1 = tr.insertCell(-1);
+					tdL1.width = "140";
+					tdL1.style.verticalAlign = "top";
+					tdL1.title = leftItem.dev.name || '';
+					tdL1.innerHTML = getWifiBandLabel(leftItem.dev, leftItem.rank);
+
+					var tdL2 = tr.insertCell(-1);
+					tdL2.style.verticalAlign = "top";
+					if (rightItem) {
+						tdL2.style.width = "calc(50% - 140px)";
+						tdL2.style.paddingRight = "12px";
+					}
+					tdL2.innerHTML = buildWifiDevHtml(leftItem.dev);
+
+					if (rightItem)
+					{
+						var tdR1 = tr.insertCell(-1);
+						tdR1.width = "140";
+						tdR1.style.verticalAlign = "top";
+						tdR1.style.width = "140px";
+						tdR1.style.minWidth = "140px";
+						tdR1.style.maxWidth = "140px";
+						tdR1.style.whiteSpace = "nowrap";
+						tdR1.style.borderLeft = "1px solid #e5e5e5";
+						tdR1.style.paddingLeft = "16px";
+						tdR1.title = rightItem.dev.name || '';
+						tdR1.innerHTML = getWifiBandLabel(rightItem.dev, rightItem.rank);
+
+						var tdR2 = tr.insertCell(-1);
+						tdR2.style.verticalAlign = "top";
+						tdR2.style.width = "calc(50% - 140px)";
+						tdR2.innerHTML = buildWifiDevHtml(rightItem.dev);
+					}
 				}
 			}
 
@@ -889,30 +978,39 @@ table.overview-kv-table > tr > td:first-child {
 	min-width: 140px;
 	max-width: 140px;
 	white-space: nowrap;
+	font-weight: bold;
+}
+table.overview-kv-table > tbody > tr > td:nth-child(3),
+table.overview-kv-table > tr > td:nth-child(3) {
+	font-weight: bold;
+}
+table.overview-kv-table > tbody > tr:first-child > td,
+table.overview-kv-table > tr:first-child > td {
+	border-top: 1px solid #ddd;
+}
+table.overview-kv-table > tbody > tr:last-child > td,
+table.overview-kv-table > tr:last-child > td {
+	border-bottom: 1px solid #ddd;
 }
 </style>
-
-<h2 name="content"><%:Status%></h2>
 
 <fieldset class="cbi-section">
 	<legend><%:System%></legend>
 
 	<table class="overview-kv-table" width="100%" cellspacing="10">
 		<tr><td width="140"><%:Hostname%></td><td><%=luci.sys.hostname() or "?"%></td></tr>
-		<tr><td width="140"><%:Model%></td><td><%=pcdata(boardinfo.model or "?")%></td></tr>
-		<tr><td width="140"><%:Architecture%></td><td><%=pcdata(boardinfo.system or "?")%> x <%=luci.sys.exec("cat /proc/cpuinfo | grep 'processor' | wc -l") or "1"%></td></tr>
-		<tr><td width="140"><%:Target Platform%></td><td><%=pcdata(boardinfo.release.target or "?")%></td></tr>
-		<tr><td width="140"><%:Firmware Version%></td><td>
-			<%=pcdata(ver.distname)%> <%=pcdata(ver.distversion)%> /
-			<%=pcdata(ver.luciname)%> (<%=pcdata(ver.luciversion)%>)
-		</td></tr>
-		<tr><td width="140"><%:Kernel Version%></td><td><%=unameinfo.release or "?"%></td></tr>
-		<tr><td width="140"><%:Local Time%></td><td id="localtime">-</td></tr>
-		<tr><td width="140"><%:Uptime%></td><td id="uptime">-</td></tr>
+		<tr><td width="140">型号 / 架构 / 平台</td><td><%=pcdata(boardinfo.model or "?")%><span style="color:#999;padding:0 14px;">/</span><%=pcdata(boardinfo.system or "?")%> x <%=luci.sys.exec("cat /proc/cpuinfo | grep 'processor' | wc -l") or "1"%><span style="color:#999;padding:0 14px;">/</span><%=pcdata(boardinfo.release.target or "?")%></td></tr>
+		<tr><td width="140">固件 / 内核版本</td><td><%=pcdata(ver.distname)%> <%=pcdata(ver.distversion)%><span style="color:#999;padding:0 14px;">/</span><%=pcdata(ver.luciname)%> (<%=pcdata(ver.luciversion)%>)<span style="color:#999;padding:0 14px;">/</span><%=unameinfo.release or "?"%></td></tr>
+		<tr><td width="140">本地 / 运行时间</td><td><span id="localtime">-</span><span style="color:#999;padding:0 14px;">/</span><span id="uptime">-</span></td></tr>
 		<tr><td width="140" title="运行队列 + 不可中断等待任务的平均数量，不是 CPU 百分比；持续高于 CPU 核心数说明有任务排队">CPU任务队列</td><td id="loadavg">-</td></tr>
 		<tr><td width="140" style="vertical-align:top;">系统进程TOP 5</td><td>
 			<div id="cputop" style="font-size:13px;line-height:1.6;width:100%;">-</div>
 		</td></tr>
+		<tr><td width="140" style="border-top:1px solid #ddd;border-bottom:1px solid #ddd;"><%:Memory%></td><td id="memtotal" style="border-top:1px solid #ddd;border-bottom:1px solid #ddd;">-</td></tr>
+		<% if swapinfo.total > 0 then %>
+		<tr><td width="140" style="border-top:1px solid #ddd;border-bottom:1px solid #ddd;"><%:Swap%></td><td id="swaptotal" style="border-top:1px solid #ddd;border-bottom:1px solid #ddd;">-</td></tr>
+		<% end %>
+		<tr><td width="140" style="border-top:1px solid #ddd;border-bottom:1px solid #ddd;"><%:Active Connections%></td><td id="conns" style="border-top:1px solid #ddd;border-bottom:1px solid #ddd;">-</td></tr>
 	</table>
 </fieldset>
 
@@ -921,7 +1019,7 @@ table.overview-kv-table > tr > td:first-child {
 		<div style="display:flex;align-items:baseline;flex-wrap:wrap;gap:10px;">
 			<span style="font-size:16px;font-weight:bold;color:#333;">IRQ中断</span>
 			<span style="font-size:12px;color:#777;">
-				<strong style="color:#0077cc;">蓝色 (+N/s) 硬中断</strong> ｜ <strong style="color:#d97706;">橙色 (+N/s) 软中断</strong>（每 2 秒刷新）
+				<strong style="color:#0077cc;">蓝色 (+N/s) 硬中断</strong> ｜ <strong style="color:#d97706;">橙色 (+N/s) 软中断</strong>（每 5 秒刷新）
 			</span>
 		</div>
 		<div>
@@ -1054,7 +1152,7 @@ table.overview-kv-table > tr > td:first-child {
 					prevTs = now;
 				}
 
-				XHR.poll(2, '<%=url("admin/network/irq_status")%>', null, function(x, data) {
+				XHR.poll(5, '<%=url("admin/network/irq_status")%>', null, function(x, data) {
 					if (data) render(data);
 				});
 			})();
@@ -1062,42 +1160,43 @@ table.overview-kv-table > tr > td:first-child {
 </fieldset>
 
 <fieldset class="cbi-section">
-	<legend><%:Total Available%></legend>
-
-	<table class="overview-kv-table" width="100%" cellspacing="10">
-		<!-- <tr><td width="140">CPU</td><td id="cpu_free">-</td></tr> -->
-		<tr><td width="140"><%:Memory%></td><td id="memtotal">-</td></tr>
-		<% if swapinfo.total > 0 then %>
-			<tr><td width="140"><%:Swap%></td><td id="swaptotal">-</td></tr>
-		<% end %>
-	</table>
-</fieldset>
-
-<fieldset class="cbi-section">
 	<legend><%:Network%></legend>
 
 	<table class="overview-kv-table" width="100%" cellspacing="10">
-		<tr><td width="140" style="vertical-align:top"><%:IPv4 WAN Status%></td><td>
-			<table><tr>
-				<td id="wan4_i" style="width:16px; text-align:center; padding:3px"><img draggable="false" src="<%=resource%>/icons/ethernet_disabled.png" /><br /><small>?</small></td>
-				<td id="wan4_s" style="vertical-align:middle; padding: 3px"><em><%:Collecting data...%></em></td>
-			</tr></table>
-		</td></tr>
-		<% if has_ipv6 then %>
-		<tr id="ipv6_status"><td width="140" style="vertical-align:top"><%:IPv6 WAN Status%></td><td>
-			<table><tr>
-				<td id="wan6_i" style="width:16px; text-align:center; padding:3px"><img draggable="false" src="<%=resource%>/icons/ethernet_disabled.png" /><br /><small>?</small></td>
-				<td id="wan6_s" style="vertical-align:middle; padding: 3px"><em><%:Collecting data...%></em></td>
-			</tr></table>
-		</td></tr>
-		<% end %>
-		<tr><td width="140"><%:Active Connections%></td><td id="conns">-</td></tr>
+		<tr>
+			<td width="140" style="vertical-align:top"><%:IPv4 WAN Status%></td>
+			<td style="vertical-align:top;<% if has_ipv6 then %> width:calc(50% - 140px); padding-right:12px;<% end %>">
+				<table><tr>
+					<td id="wan4_i" style="width:16px; text-align:center; padding:3px"><img draggable="false" src="<%=resource%>/icons/ethernet_disabled.png" /><br /><small>?</small></td>
+					<td id="wan4_s" style="vertical-align:middle; padding: 3px"><em><%:Collecting data...%></em></td>
+				</tr></table>
+			</td>
+			<% if has_ipv6 then %>
+			<td id="ipv6_status_label" width="140" style="vertical-align:top; width:140px; min-width:140px; max-width:140px; white-space:nowrap; border-left:1px solid #e5e5e5; padding-left:16px;"><%:IPv6 WAN Status%></td>
+			<td id="ipv6_status" style="vertical-align:top; width:calc(50% - 140px);">
+				<table><tr>
+					<td id="wan6_i" style="width:16px; text-align:center; padding:3px"><img draggable="false" src="<%=resource%>/icons/ethernet_disabled.png" /><br /><small>?</small></td>
+					<td id="wan6_s" style="vertical-align:middle; padding: 3px; word-break:break-all;"><em><%:Collecting data...%></em></td>
+				</tr></table>
+			</td>
+			<% end %>
+		</tr>
 	</table>
 </fieldset>
 
+<% if has_wifi then %>
+<fieldset class="cbi-section">
+	<legend><%:Wireless%></legend>
+
+	<table id="wifi_status_table" class="overview-kv-table" width="100%" cellspacing="10">
+		<tr><td><em><%:Collecting data...%></em></td></tr>
+	</table>
+</fieldset>
+<% end %>
+
 <% if has_dhcp then %>
 <fieldset class="cbi-section">
-	<legend><%:DHCP Leases%></legend>
+	<legend>DHCPv4 分配</legend>
 
 	<table class="cbi-section-table" id="lease_status_table">
 		<tr class="cbi-section-table-titles">
@@ -1118,9 +1217,9 @@ table.overview-kv-table > tr > td:first-child {
 
 	<table class="cbi-section-table" id="lease6_status_table">
 		<tr class="cbi-section-table-titles">
-			<th class="cbi-section-table-cell"><%:Host%></th>
+			<th class="cbi-section-table-cell"><%:Hostname%></th>
 			<th class="cbi-section-table-cell"><%:IPv6-Address%></th>
-			<th class="cbi-section-table-cell"><%:DUID%></th>
+			<th class="cbi-section-table-cell"><%:MAC-Address%></th>
 			<th class="cbi-section-table-cell"><%:Leasetime remaining%></th>
 		</tr>
 		<tr class="cbi-section-table-row">
@@ -1129,24 +1228,6 @@ table.overview-kv-table > tr > td:first-child {
 	</table>
 </fieldset>
 <% end %>
-<% end %>
-
-<% if has_ipv6 then %>
-<fieldset class="cbi-section" style="display:none">
-	<legend><%:IPv6 Neighbours%></legend>
-	
-	<table class="cbi-section-table" id="ipv6_neighbors_status_table">
-		<tr class="cbi-section-table-titles">
-			<th class="cbi-section-table-cell"><%:Hostname%></th>
-			<th class="cbi-section-table-cell"><%:IPv6-Address%></th>
-			<th class="cbi-section-table-cell"><%:MAC-Address%></th>
-			<th class="cbi-section-table-cell"><%:Interface%></th>
-		</tr>
-		<tr class="cbi-section-table-row">
-			<td colspan="3"><em><br /><%:Collecting data...%></em></td>
-		</tr>
-	</table>
-</fieldset>
 <% end %>
 
 <% if has_dsl then %>
@@ -1160,16 +1241,6 @@ table.overview-kv-table > tr > td:first-child {
                        </tr></table>
                </td></tr>
        </table>
-</fieldset>
-<% end %>
-
-<% if has_wifi then %>
-<fieldset class="cbi-section">
-	<legend><%:Wireless%></legend>
-
-	<table id="wifi_status_table" width="100%" cellspacing="10">
-		<tr><td><em><%:Collecting data...%></em></td></tr>
-	</table>
 </fieldset>
 <% end %>
 
