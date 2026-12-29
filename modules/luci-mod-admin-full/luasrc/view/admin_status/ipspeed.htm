@@ -159,7 +159,8 @@
 		var x = new XMLHttpRequest();
 		x.open('GET', '<%=url("admin/status/realtime/geo_names")%>?only=1&_=' + Date.now(), true);
 		x.onreadystatechange = function(){
-			if (x.readyState !== 4 || x.status !== 200) { if (cb) cb(); return; }
+			if (x.readyState !== 4) return;
+			if (x.status !== 200) { if (cb) cb(); return; }
 			try {
 				var r = JSON.parse(x.responseText);
 				stateMap = {};
@@ -262,7 +263,8 @@
 			var cu = (typeof h.udp === 'number') ? h.udp : 0;
 			var ci = (typeof h.icmp === 'number') ? h.icmp : 0;
 			var pps = h.idle ? '—' : fmtPps(h.pps || 0);
-			var link = '<a href="#" onclick=\'ipdShow(' + JSON.stringify(ip4) + ',' + JSON.stringify(ip6) + ');return false;\' style="text-decoration:none;">' +
+			var jsArg = function(v){ return JSON.stringify(v || '').replace(/'/g, '\\u0027').replace(/</g, '\\u003c'); };
+			var link = '<a href="#" onclick=\'ipdShow(' + jsArg(ip4) + ',' + jsArg(ip6) + ',' + jsArg(h.name || '') + ');return false;\' style="text-decoration:none;">' +
 				cn + ' (' + ct + '/' + cu + '/' + ci + ')</a>';
 			html += '<tr' + style + '><td style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + ip4 + '</td>' +
 				'<td style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="' + (ip6 || '') + '">' + fmt6(ip6) + '</td>' +
@@ -300,21 +302,38 @@
 	window.ipdClose = function(){
 		document.getElementById('ipd_modal').style.display = 'none';
 	};
-	window.ipdShow = function(ip, ip6){
+	function formatIpdTitle(ip, ip6, name){
+		var label = [ip, ip6].filter(function(x){ return x; }).map(fmt6).join(' / ');
+		var nm = (name || '').replace(/^\s+|\s+$/g, '');
+		if (nm === '-') nm = '';
+		return nm ? (label + ' (' + nm + ') 的连接') : (label + ' 的连接');
+	}
+	function findHostName(ip, ip6){
+		for (var i = 0; i < hosts.length; i++) {
+			var h = hosts[i];
+			if ((ip && (h.ipv4 === ip || h.ip === ip)) || (ip6 && (h.ipv6 === ip6 || h.ip === ip6))) {
+				if (h.name) return h.name;
+			}
+		}
+		return '';
+	}
+	window.ipdShow = function(ip, ip6, name){
 		var modal = document.getElementById('ipd_modal');
 		var title = document.getElementById('ipd_title');
 		var body = document.getElementById('ipd_body');
 		if (!modal) return;
 		modal.style.display = 'flex';
-		var label = [ip, ip6].filter(function(x){ return x; }).map(fmt6).join(' / ');
-		if (title) title.textContent = label + ' 的连接';
-		if (body) body.innerHTML = '<tr><td colspan="7" style="color:#888;">加载中…</td></tr>';
+		var curName = name || findHostName(ip, ip6);
+		if (title) title.textContent = formatIpdTitle(ip, ip6, curName);
+		if (body) body.innerHTML = '<tr><td colspan="8" style="color:#888;">加载中…</td></tr>';
 		var x = new XMLHttpRequest();
 		x.open('GET', '<%=url("admin/status/realtime/ipspeed_detail")%>?ip=' + encodeURIComponent(ip || '') + '&ip6=' + encodeURIComponent(ip6 || '') + '&_=' + Date.now(), true);
 		x.onreadystatechange = function(){
 			if (x.readyState !== 4 || x.status !== 200) return;
 			var r;
 			try { r = JSON.parse(x.responseText); } catch(e) { return; }
+			var finalName = (r && r.name) ? r.name : (curName || findHostName(ip, ip6));
+			if (title) title.textContent = formatIpdTitle(ip, ip6, finalName);
 			var rows = r.conns || [];
 			if (!rows.length) {
 				body.innerHTML = '<tr><td colspan="8" style="color:#888;">没有活动连接</td></tr>';
@@ -522,7 +541,26 @@
 			'&states=' + encodeURIComponent(stv) +
 			'&ports=' + encodeURIComponent(ptv));
 	};
-	loadTrans();
+	function getQueryParam(k){
+		var s = window.location.search || '';
+		if (!s || s.charAt(0) !== '?') return '';
+		var parts = s.slice(1).split('&');
+		for (var i = 0; i < parts.length; i++) {
+			var kv = parts[i].split('=');
+			try {
+				if (decodeURIComponent(kv[0] || '') === k) {
+					return decodeURIComponent((kv[1] || '').replace(/\+/g, ' '));
+				}
+			} catch(e) {}
+		}
+		return '';
+	}
+	var qIp = getQueryParam('ip');
+	var qIp6 = getQueryParam('ip6');
+	var qName = getQueryParam('name');
+	loadTrans(function(){
+		if (qIp || qIp6) ipdShow(qIp, qIp6, qName);
+	});
 	geoInfo();
 	refresh();
 	setInterval(refresh, 2000);

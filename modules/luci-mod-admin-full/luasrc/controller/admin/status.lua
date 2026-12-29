@@ -390,8 +390,27 @@ function action_ipspeed_detail()
 	local res = {}
 	for i = 1, math.min(#out, 2000) do res[i] = out[i] end
 	geo_cache_save()
+
+	local names = host_names()
+	local hname = (ip ~= "" and names[ip]) or (ip6 ~= "" and names[ip6]) or ""
+	if hname == "" then
+		local fs = require "nixio.fs"
+		local jsonc = require "luci.jsonc"
+		local knownf = "/tmp/ipspeed.known"
+		if fs.access(knownf) then
+			local k = jsonc.parse(fs.readfile(knownf) or "")
+			if type(k) == "table" then
+				if ip ~= "" and k[ip] and k[ip].name and k[ip].name ~= "" then
+					hname = k[ip].name
+				elseif ip6 ~= "" and k[ip6] and k[ip6].name and k[ip6].name ~= "" then
+					hname = k[ip6].name
+				end
+			end
+		end
+	end
+
 	luci.http.prepare_content("application/json")
-	luci.http.write_json({ ip = ip, conns = res })
+	luci.http.write_json({ ip = ip, ip6 = ip6, name = hname, conns = res })
 end
 
 
