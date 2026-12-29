@@ -57,6 +57,44 @@ if offload then
 	o:depends( "flow_offloading", 1)
 end
 
+local cur_ct_max = (fs.readfile("/proc/sys/net/netfilter/nf_conntrack_max") or "65535"):gsub("%s+", "")
+o = s:option(Value, "conntrack_max",
+	translate("系统总连接数上限 (nf_conntrack_max)"),
+	translate("修改内核全局最大连接跟踪数（默认 65535，范围 1024 ~ 1048576）。保存应用后立即生效并开机自动保持。"))
+o:value("16384", "16384")
+o:value("32768", "32768")
+o:value("65535", "65535 (默认)")
+o:value("131072", "131072")
+o:value("262144", "262144")
+o.default = cur_ct_max
+o.placeholder = cur_ct_max
+o.cfgvalue = function(self, section)
+	local v = fs.readfile("/proc/sys/net/netfilter/nf_conntrack_max")
+	if v then
+		v = v:gsub("%s+", "")
+		if v ~= "" then return v end
+	end
+	return "65535"
+end
+o.validate = function(self, value)
+	local n = tonumber(value)
+	if not n or n ~= math.floor(n) or n < 1024 or n > 1048576 then
+		return nil, translate("请输入有效的总连接数上限（整数 1024 ~ 1048576）")
+	end
+	return tostring(n)
+end
+o.write = function(self, section, value)
+	local n = tonumber(value)
+	if not n or n ~= math.floor(n) or n < 1024 or n > 1048576 then return end
+	local sval = tostring(n)
+	fs.writefile("/proc/sys/net/netfilter/nf_conntrack_max", sval .. "\n")
+	if fs.access("/etc/sysctl.d") then
+		fs.writefile("/etc/sysctl.d/99-conntrack-max.conf", "net.netfilter.nf_conntrack_max=" .. sval .. "\n")
+	end
+end
+o.remove = function(self, section)
+end
+
 
 s = m:section(TypedSection, "zone", translate("Zones"))
 s.template = "cbi/tblsection"
