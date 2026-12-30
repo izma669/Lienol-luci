@@ -523,7 +523,17 @@ function action_autoupgrade_status()
 		local rel = au_readfile("/etc/openwrt_release") or ""
 		branch = rel:match("DISTRIB_RELEASE=['\"]?(%d+%.%d+)") or "19.07"
 	end
-	local kernel_build = au_trim(sys.exec("uname -r; uname -v") or ""):gsub("\n", " ")
+	local kernel_ver = au_trim(sys.exec("uname -r") or "")
+	local local_build_time = au_trim(au_readfile("/etc/fw_build_time") or "")
+	if local_build_time == "" then
+		local st_rom = fs.stat("/rom/usr/lib/opkg/status") or fs.stat("/rom/etc/openwrt_release")
+		if st_rom and st_rom.mtime and st_rom.mtime > 946684800 then
+			local_build_time = os.date("%Y-%m-%d %H:%M:%S", st_rom.mtime)
+		else
+			local_build_time = au_trim(sys.exec("uname -v") or "")
+		end
+	end
+	local kernel_build = local_build_time .. (kernel_ver ~= "" and (" (内核 " .. kernel_ver .. ")") or "")
 
 	local df_line = sys.exec("df -k /tmp 2>/dev/null | awk 'NR==2{print $2,$4}'") or ""
 	local tmp_tot, tmp_av = df_line:match("(%d+)%s+(%d+)")
@@ -568,6 +578,8 @@ function action_autoupgrade_status()
 		model = model,
 		board = board,
 		branch = branch,
+		kernel_ver = kernel_ver,
+		local_build_time = local_build_time,
 		kernel_build = kernel_build,
 		tmp_total_kb = tonumber(tmp_tot) or 0,
 		tmp_avail_kb = tonumber(tmp_av) or 0,

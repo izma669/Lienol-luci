@@ -22,8 +22,9 @@
 	font-weight: 600;
 	color: #1f2937;
 }
-.au-kv { margin: 4px 0; word-break: break-all; }
-.au-kv .k { display: inline-block; min-width: 92px; color: #555; }
+.au-kv { display: flex; align-items: baseline; margin: 5px 0; word-break: break-all; }
+.au-kv .k { flex: 0 0 92px; white-space: nowrap; color: #555; }
+.au-kv .v { flex: 1; min-width: 0; }
 .au-badge {
 	display: inline-block;
 	padding: 2px 8px;
@@ -106,22 +107,22 @@
 		<div class="au-grid">
 			<div class="au-card">
 				<h4><%:本机信息%></h4>
-				<div class="au-kv"><span class="k">设备型号：</span><strong id="au_model">-</strong></div>
-				<div class="au-kv"><span class="k">机型标识：</span><code id="au_board">-</code> / 分支 <code id="au_branch">-</code></div>
-				<div class="au-kv"><span class="k">内核构建：</span><span id="au_kernel">-</span></div>
-				<div class="au-kv"><span class="k">已记录版本：</span><span id="au_installed">-</span></div>
-				<div class="au-kv"><span class="k">/tmp 空间：</span><span id="au_tmp">-</span></div>
-				<div class="au-kv"><span class="k">定时任务：</span><span id="au_cron">-</span></div>
+				<div class="au-kv"><span class="k">设备型号：</span><span class="v"><strong id="au_model">-</strong></span></div>
+				<div class="au-kv"><span class="k">机型标识：</span><span class="v"><code id="au_board">-</code> &nbsp;分支 <code id="au_branch">-</code></span></div>
+				<div class="au-kv"><span class="k">构建日期：</span><span class="v"><strong id="au_local_date" style="color:#0b5ed7;font-size:14px;">-</strong> <span id="au_kernel_ver" style="color:#666;"></span></span></div>
+				<div class="au-kv"><span class="k">已记录版本：</span><span class="v" id="au_installed">-</span></div>
+				<div class="au-kv"><span class="k">/tmp 空间：</span><span class="v" id="au_tmp">-</span></div>
+				<div class="au-kv"><span class="k">定时任务：</span><span class="v" id="au_cron">-</span></div>
 			</div>
 			<div class="au-card">
 				<h4><%:云端最新版本与校验状态%></h4>
-				<div class="au-kv"><span class="k">当前状态：</span><span id="au_state_badge"><span class="au-badge au-b-gray">读取中...</span></span></div>
-				<div class="au-kv"><span class="k">云端版本：</span><strong id="au_remote_ver">-</strong> <span id="au_remote_date" style="color:#666;"></span></div>
-				<div class="au-kv"><span class="k">固件大小：</span><span id="au_remote_size">-</span></div>
-				<div class="au-kv"><span class="k">云端 MD5：</span><code id="au_remote_md5">-</code></div>
-				<div class="au-kv"><span class="k">本地 /tmp：</span><span id="au_ready_info">未缓存</span></div>
-				<div class="au-kv"><span class="k">探测地址：</span><code id="au_resolved_url">-</code></div>
-				<div class="au-kv"><span class="k">上次检查：</span><span id="au_last_check">-</span></div>
+				<div class="au-kv"><span class="k">当前状态：</span><span class="v" id="au_state_badge"><span class="au-badge au-b-gray">读取中...</span></span></div>
+				<div class="au-kv"><span class="k">构建日期：</span><span class="v"><strong id="au_remote_date" style="color:#1a7f37;font-size:14px;">尚未检查</strong> <span id="au_date_cmp"></span></span></div>
+				<div class="au-kv"><span class="k">云端版本：</span><span class="v"><strong id="au_remote_ver">-</strong> &nbsp;<span id="au_remote_size" style="color:#555;"></span></span></div>
+				<div class="au-kv"><span class="k">云端 MD5：</span><span class="v"><code id="au_remote_md5">-</code></span></div>
+				<div class="au-kv"><span class="k">本地 /tmp：</span><span class="v" id="au_ready_info">未缓存</span></div>
+				<div class="au-kv"><span class="k">探测地址：</span><span class="v"><code id="au_resolved_url">-</code></span></div>
+				<div class="au-kv"><span class="k">上次检查：</span><span class="v" id="au_last_check">-</span></div>
 				<div id="au_prog_wrap" class="au-prog-wrap">
 					<div class="au-prog-bg"><div id="au_prog_fill" class="au-prog-fill"></div></div>
 					<span id="au_prog_txt" style="margin-left:8px;font-weight:600;color:#0b5ed7;">0%</span>
@@ -301,7 +302,8 @@ function renderStatus(d) {
 	document.getElementById('au_model').textContent = d.model || '-';
 	document.getElementById('au_board').textContent = d.board || '-';
 	document.getElementById('au_branch').textContent = d.branch || '-';
-	document.getElementById('au_kernel').textContent = d.kernel_build || '-';
+	document.getElementById('au_local_date').textContent = d.local_build_time || '-';
+	document.getElementById('au_kernel_ver').textContent = d.kernel_ver ? ('(内核 ' + d.kernel_ver + ')') : '';
 
 	var instTxt = d.last_version
 		? (d.last_version + ' (MD5: ' + (d.last_md5 || '').slice(0, 10) + '...)')
@@ -330,9 +332,22 @@ function renderStatus(d) {
 	if (msg) badgeHtml += ' <span style="color:#444;margin-left:4px;">' + msg + '</span>';
 	document.getElementById('au_state_badge').innerHTML = badgeHtml;
 
-	document.getElementById('au_remote_ver').textContent = (d.remote && d.remote.version) ? d.remote.version : '尚未检查';
-	document.getElementById('au_remote_date').textContent = (d.remote && d.remote.date) ? ('(' + d.remote.date + ')') : '';
-	document.getElementById('au_remote_size').textContent = (d.remote && d.remote.size) ? fmtMB(d.remote.size) : '-';
+	var rBuild = (d.remote && (d.remote.build_time || d.remote.date)) ? (d.remote.build_time || d.remote.date) : '尚未检查';
+	document.getElementById('au_remote_date').textContent = rBuild;
+	var cmpEl = document.getElementById('au_date_cmp');
+	if (d.remote && d.remote.build_time && d.local_build_time && /^\d{4}-\d{2}-\d{2}/.test(d.local_build_time)) {
+		if (d.remote.build_time > d.local_build_time) {
+			cmpEl.innerHTML = '<span class="au-badge au-b-yellow">比本机更新</span>';
+		} else if (d.remote.build_time === d.local_build_time) {
+			cmpEl.innerHTML = '<span class="au-badge au-b-green">与本机相同</span>';
+		} else {
+			cmpEl.innerHTML = '<span class="au-badge au-b-gray">早于本机</span>';
+		}
+	} else {
+		cmpEl.innerHTML = '';
+	}
+	document.getElementById('au_remote_ver').textContent = (d.remote && d.remote.version) ? d.remote.version : '-';
+	document.getElementById('au_remote_size').textContent = (d.remote && d.remote.size) ? ('(' + fmtMB(d.remote.size) + ')') : '';
 	document.getElementById('au_remote_md5').textContent = (d.remote && d.remote.md5) ? d.remote.md5 : '-';
 	document.getElementById('au_resolved_url').textContent = d.resolved_url || '未探测';
 	document.getElementById('au_last_check').textContent = d.last_check || '从未检查';
