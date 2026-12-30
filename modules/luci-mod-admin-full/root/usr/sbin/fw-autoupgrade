@@ -156,14 +156,36 @@ board_matches() {
 	board_matches_file "$LATEST_JSON"
 }
 
+get_local_build_time() {
+	if [ -s /etc/fw_build_time ]; then
+		cat /etc/fw_build_time 2>/dev/null | tr -d '\r\n'
+		return
+	fi
+	lua -e '
+		local fs = require "nixio.fs"
+		local st = fs.stat("/rom/usr/lib/opkg/status") or fs.stat("/etc/openwrt_release")
+		if st and st.mtime and st.mtime > 0 then
+			io.write(os.date("%Y-%m-%d %H:%M:%S", st.mtime))
+		end
+	' 2>/dev/null
+}
+
 is_already_installed() {
-	local r_md5 r_sha r_ver l_md5 l_sha l_ver
+	local r_md5 r_sha r_ver r_btime l_md5 l_sha l_ver l_btime
 	r_md5="$(json_val "$LATEST_JSON" md5)"
 	r_sha="$(json_val "$LATEST_JSON" sha256)"
 	r_ver="$(json_val "$LATEST_JSON" version)"
+	r_btime="$(json_val "$LATEST_JSON" build_time)"
 	l_md5="$(uci_get state.last_md5 '')"
 	l_sha="$(uci_get state.last_sha256 '')"
 	l_ver="$(uci_get state.last_version '')"
+	l_btime="$(get_local_build_time)"
+	# Primary check: compare cloud build_time vs local firmware build_time
+	if [ -n "$r_btime" ] && [ -n "$l_btime" ]; then
+		if awk -v r="$r_btime" -v l="$l_btime" 'BEGIN { exit (r <= l ? 0 : 1) }'; then
+			return 0
+		fi
+	fi
 	if [ -n "$r_sha" ] && [ -n "$l_sha" ] && [ "$r_sha" = "$l_sha" ]; then
 		return 0
 	fi

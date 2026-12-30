@@ -110,7 +110,6 @@
 				<div class="au-kv"><span class="k">当前模式：</span><span class="v" id="au_local_mode"><span class="au-badge au-b-gray">关闭</span></span></div>
 				<div class="au-kv"><span class="k">机型标识：</span><span class="v"><code id="au_board">-</code> &nbsp;分支 <code id="au_branch">-</code> <span id="au_model" style="color:#666;margin-left:4px;"></span></span></div>
 				<div class="au-kv"><span class="k">构建日期：</span><span class="v"><strong id="au_local_date" style="color:#0b5ed7;font-size:14px;">-</strong> <span id="au_kernel_ver" style="color:#666;"></span></span></div>
-				<div class="au-kv"><span class="k">本机 MD5：</span><span class="v" id="au_installed">-</span></div>
 				<div class="au-kv"><span class="k">/tmp 空间：</span><span class="v" id="au_tmp">-</span></div>
 				<div class="au-kv"><span class="k">定时任务：</span><span class="v" id="au_cron">-</span></div>
 			</div>
@@ -134,7 +133,6 @@
 			<input type="button" class="cbi-button cbi-button-apply" id="btn_au_check" value="立即检查更新" onclick="auDoAction('check')" />
 			<input type="button" class="cbi-button cbi-button-action" id="btn_au_dl" value="下载并校验到 /tmp" onclick="auDoAction('download')" />
 			<input type="button" class="cbi-button cbi-button-reset" id="btn_au_flash" value="立即刷写所选固件" onclick="auConfirmFlash()" disabled="disabled" />
-			<input type="button" class="cbi-button" id="btn_au_mark" value="标记云端为当前已装版本" onclick="auDoAction('mark_current')" title="若本机已手动刷入云端同一版本，点此记录 MD5 防止自动升级重复刷写" />
 			<input type="button" class="cbi-button" id="btn_au_clean" value="清理 /tmp 缓存" onclick="auDoAction('clean')" />
 			<span id="au_op_msg" style="color:#0b5ed7;font-weight:600;"></span>
 		</div>
@@ -335,16 +333,6 @@ function renderSelectedVersion() {
 	document.getElementById('au_remote_size').textContent = (v && v.size) ? ('(' + fmtMB(v.size) + ')') : '';
 	document.getElementById('au_remote_md5').textContent = (v && v.md5) ? v.md5 : '-';
 
-	// Update local MD5 match badge against selected version
-	var instEl = document.getElementById('au_installed');
-	if (d.last_md5) {
-		var md5Match = (v && v.md5 && v.md5 === d.last_md5)
-			? ' <span class="au-badge au-b-green">与所选版本一致</span>' : '';
-		instEl.innerHTML = '<code>' + d.last_md5 + '</code>' + md5Match;
-	} else {
-		instEl.innerHTML = '<span style="color:#666;">尚未记录（若已刷同版可点下方标记）</span>';
-	}
-
 	// Sync /tmp cache indicator against selected version
 	var rdEl = document.getElementById('au_ready_info');
 	if (d.ready && d.ready.version) {
@@ -422,15 +410,6 @@ function renderStatus(d) {
 	else if (curMode === 'download_only') lmEl.innerHTML = '<span class="au-badge au-b-blue">半自动（仅下载校验）</span>';
 	else lmEl.innerHTML = '<span class="au-badge au-b-gray">关闭（仅手动）</span>';
 
-	var instEl = document.getElementById('au_installed');
-	if (d.last_md5) {
-		var md5Match = (d.remote && d.remote.md5 && d.remote.md5 === d.last_md5)
-			? ' <span class="au-badge au-b-green">一致</span>' : '';
-		instEl.innerHTML = '<code>' + d.last_md5 + '</code>' + md5Match;
-	} else {
-		instEl.innerHTML = '<span style="color:#666;">尚未记录（若已刷云端同版可点下方标记）</span>';
-	}
-
 	document.getElementById('au_tmp').innerHTML = '可用 <strong>' + fmtMB(d.tmp_avail_kb * 1024) + '</strong> / 总计 ' + fmtMB(d.tmp_total_kb * 1024);
 	document.getElementById('au_cron').innerHTML = d.cron_active
 		? '<span class="au-badge au-b-green">已启用</span> <code>' + d.cron_summary + '</code>'
@@ -496,7 +475,6 @@ function renderStatus(d) {
 	document.getElementById('au_last_check_wrap').textContent = d.last_check ? ('(检查于 ' + d.last_check + ')') : '';
 	document.getElementById('btn_au_check').disabled = !hasUrl;
 	document.getElementById('btn_au_dl').disabled = !hasUrl;
-	document.getElementById('btn_au_mark').disabled = !hasUrl;
 
 	var pw = document.getElementById('au_prog_wrap');
 	if ((st === 'downloading' || st === 'verifying') && d.dl_tot > 0) {
@@ -571,7 +549,7 @@ function auDoAction(act) {
 	var msg = document.getElementById('au_op_msg');
 	msg.textContent = '已提交任务，正在执行...';
 	var extra = '';
-	if ((act === 'download' || act === 'mark_current') && auSelectedDir) {
+	if (act === 'download' && auSelectedDir) {
 		extra = '&dir=' + encodeURIComponent(auSelectedDir);
 	}
 	auPost('act=' + encodeURIComponent(act) + extra, function(ok, r) {
