@@ -119,7 +119,7 @@
 				<div class="au-kv"><span class="k">当前状态：</span><span class="v" id="au_state_badge"><span class="au-badge au-b-gray">读取中...</span></span></div>
 				<div class="au-kv"><span class="k">选择版本：</span><span class="v"><select class="cbi-input-select" id="au_ver_select" style="width:auto;min-width:220px;max-width:100%;" onchange="auOnVersionChange()"><option value="">尚未探测到版本</option></select></span></div>
 				<div class="au-kv"><span class="k">机型标识：</span><span class="v" id="au_remote_hw">-</span></div>
-				<div class="au-kv"><span class="k">构建日期：</span><span class="v"><strong id="au_remote_date" style="color:#1a7f37;font-size:14px;">尚未检查</strong> <span id="au_remote_kernel" style="color:#666;"></span> <span id="au_remote_size" style="color:#555;"></span> <span id="au_date_cmp"></span></span></div>
+				<div class="au-kv"><span class="k">构建日期：</span><span class="v"><strong id="au_remote_date" style="color:#1a7f37;font-size:14px;">尚未检查</strong> <span id="au_remote_kernel" style="color:#666;"></span> <span id="au_remote_size" style="color:#555;"></span></span></div>
 				<div class="au-kv"><span class="k">云端 MD5：</span><span class="v"><code id="au_remote_md5">-</code></span></div>
 				<div class="au-kv"><span class="k">本地 /tmp：</span><span class="v" id="au_ready_info">未缓存</span></div>
 				<div class="au-kv"><span class="k">探测地址：</span><span class="v"><code id="au_resolved_url">-</code> <span id="au_last_check_wrap" style="color:#666;margin-left:6px;"></span></span></div>
@@ -334,19 +334,6 @@ function renderSelectedVersion() {
 	document.getElementById('au_remote_kernel').textContent = (v && v.kernel) ? ('(内核 ' + v.kernel + ')') : '';
 	document.getElementById('au_remote_size').textContent = (v && v.size) ? ('(' + fmtMB(v.size) + ')') : '';
 	document.getElementById('au_remote_md5').textContent = (v && v.md5) ? v.md5 : '-';
-
-	var cmpEl = document.getElementById('au_date_cmp');
-	if (v && v.build_time && d.local_build_time && /^\d{4}-\d{2}-\d{2}/.test(d.local_build_time)) {
-		if (v.build_time > d.local_build_time) {
-			cmpEl.innerHTML = '<span class="au-badge au-b-yellow">比本机更新（升级）</span>';
-		} else if (v.build_time === d.local_build_time) {
-			cmpEl.innerHTML = '<span class="au-badge au-b-green">与本机相同</span>';
-		} else {
-			cmpEl.innerHTML = '<span class="au-badge au-b-blue">早于本机（可降级）</span>';
-		}
-	} else {
-		cmpEl.innerHTML = '';
-	}
 
 	// Update local MD5 match badge against selected version
 	var instEl = document.getElementById('au_installed');
