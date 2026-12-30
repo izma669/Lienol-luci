@@ -40,6 +40,7 @@ function index()
 	entry({"admin", "system", "flashops", "autoupgrade"}, call("action_autoupgrade"))
 	entry({"admin", "system", "flashops", "autoupgrade_status"}, call("action_autoupgrade_status"))
 	entry({"admin", "system", "flashops", "autoupgrade_action"}, post("action_autoupgrade_action"))
+	entry({"admin", "system", "flashops", "autoupgrade_changelog"}, call("action_autoupgrade_changelog"))
 
 	-- call() instead of post() due to upload handling!
 	entry({"admin", "system", "flashops", "restore"}, call("action_restore"))
@@ -550,11 +551,20 @@ function action_autoupgrade_status()
 	if rd_kv.VERSION and fs.access("/tmp/autoupgrade.bin") then
 		ready = {
 			version = rd_kv.VERSION,
+			build_time = rd_kv.BUILD_TIME or rd_kv.VERSION,
+			dir = rd_kv.DIR or "",
 			md5 = rd_kv.MD5 or "",
 			sha256 = rd_kv.SHA256 or "",
 			size = tonumber(rd_kv.SIZE) or 0,
 			verified_at = rd_kv.VERIFIED_AT or ""
 		}
+	end
+
+	local versions = {}
+	local vraw = au_readfile("/tmp/fw_versions.json")
+	if vraw and #vraw > 2 then
+		local vp = jsonc.parse(vraw)
+		if type(vp) == "table" then versions = vp end
 	end
 
 	local cron_lines = {}
@@ -592,6 +602,7 @@ function action_autoupgrade_status()
 		dl_cur = tonumber(st_kv.DL_CUR) or 0,
 		dl_tot = tonumber(st_kv.DL_TOT) or 0,
 		remote = remote,
+		versions = versions,
 		ready = ready,
 		cron_active = (#cron_lines > 0),
 		cron_summary = table.concat(cron_lines, "  |  "),
@@ -658,7 +669,7 @@ function action_autoupgrade_action()
 		uci:commit("autoupgrade")
 		sys.call("rm -f /tmp/fw_resolved_url >/dev/null 2>&1")
 		if base_url == "" then
-			sys.call("rm -f /tmp/fw_latest.json /tmp/fw_resolved_url /tmp/fw_changelog.txt /tmp/fw_autoupgrade.status >/dev/null 2>&1")
+			sys.call("rm -f /tmp/fw_latest.json /tmp/fw_versions.json /tmp/fw_resolved_url /tmp/fw_changelog.txt /tmp/fw_autoupgrade.status >/dev/null 2>&1")
 		end
 		sys.call("/usr/sbin/fw-autoupgrade sync_cron >/dev/null 2>&1")
 		http.write_json({ ok = true, msg = (base_url == "" and "已清空升级地址，自动升级已切回被动关闭状态" or "配置已保存并同步定时任务") })
@@ -669,8 +680,14 @@ function action_autoupgrade_action()
 		sys.call("/usr/sbin/fw-autoupgrade check >/dev/null 2>&1 &")
 		http.write_json({ ok = true, msg = "正在联网检查最新版本..." })
 	elseif act == "download" then
-		sys.call("/usr/sbin/fw-autoupgrade download >/dev/null 2>&1 &")
-		http.write_json({ ok = true, msg = "已开始下载固件至 /tmp 并校验..." })
+		local tdir = au_trim(http.formvalue("dir") or "")
+		if tdir ~= "" and not tdir:match("^[A-Za-z0-9._-]+$") then
+			http.write_json({ ok = false, error = "非法版本目录" })
+			return
+		end
+		local arg = (tdir ~= "") and (" " .. tdir) or ""
+		sys.call("/usr/sbin/fw-autoupgrade download" .. arg .. " >/dev/null 2>&1 &")
+		http.write_json({ ok = true, msg = "已开始下载所选固件至 /tmp 并校验..." })
 	elseif act == "flash" then
 		sys.call("/usr/sbin/fw-autoupgrade flash >/dev/null 2>&1 &")
 		http.write_json({ ok = true, msg = "已触发安全刷写升级，请勿断电！" })
@@ -678,9 +695,47 @@ function action_autoupgrade_action()
 		sys.call("/usr/sbin/fw-autoupgrade clean >/dev/null 2>&1")
 		http.write_json({ ok = true, msg = "已清理 /tmp 固件缓存" })
 	elseif act == "mark_current" then
-		sys.call("/usr/sbin/fw-autoupgrade mark_current >/dev/null 2>&1")
-		http.write_json({ ok = true, msg = "已将云端版本标记为本机当前已装版本" })
+		local tdir = au_trim(http.formvalue("dir") or "")
+		if tdir ~= "" and not tdir:match("^[A-Za-z0-9._-]+$") then tdir = "" end
+		local arg = (tdir ~= "") and (" " .. tdir) or ""
+		sys.call("/usr/sbin/fw-autoupgrade mark_current" .. arg .. " >/dev/null 2>&1")
+		http.write_json({ ok = true, msg = "已将所选云端版本标记为本机当前已装版本" })
 	else
 		http.write_json({ ok = false, error = "未知操作" })
 	end
+end
+
+
+function action_autoupgrade_changelog()
+	local http = require "luci.http"
+	local sys = require "luci.sys"
+	local dir = au_trim(http.formvalue("dir") or "")
+	http.prepare_content("application/json")
+
+	local resolved_raw = au_readfile("/tmp/fw_resolved_url") or ""
+	local lines = {}
+	for l in resolved_raw:gmatch("[^\r\n]+") do lines[#lines + 1] = au_trim(l) end
+	local resolved_dir = lines[2] or ""
+	if resolved_dir == "" then
+		http.write_json({ ok = false, changelog = "" })
+		return
+	end
+
+	local url = ""
+	if dir ~= "" and dir:match("^[A-Za-z0-9._-]+$") then
+		url = resolved_dir .. "/" .. dir .. "/changelog.txt"
+	else
+		local cl = au_readfile("/tmp/fw_changelog.txt") or ""
+		http.write_json({ ok = true, changelog = cl })
+		return
+	end
+
+	local cmd
+	if sys.call("command -v curl >/dev/null 2>&1") == 0 then
+		cmd = "curl -fsSL --connect-timeout 6 --max-time 10 " .. luci.util.shellquote(url) .. " 2>/dev/null"
+	else
+		cmd = "wget -q -T 10 -O - " .. luci.util.shellquote(url) .. " 2>/dev/null"
+	end
+	local txt = sys.exec(cmd) or ""
+	http.write_json({ ok = true, dir = dir, changelog = txt })
 end

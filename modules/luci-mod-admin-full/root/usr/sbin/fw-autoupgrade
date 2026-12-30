@@ -1,14 +1,11 @@
 #!/bin/sh
-# OpenWrt Brick-Proof Passive Auto-Upgrade Engine
-# - Default firmware has NO hardcoded update URL (100% passive after factory reset)
-# - Once base_url is configured in /etc/config/autoupgrade, automatically probes subdirectories
-#   to locate the matching board's latest.json and downloads firmware via relative paths
-#   so domain changes never break upgrades.
+# OpenWrt Brick-Proof Passive Auto-Upgrade & Multi-Version Downgrade Engine
 
 LOCK_DIR="/var/lock/fw-autoupgrade.lock"
 LOCK_HELD=0
 LOG_FILE="/tmp/fw-autoupgrade.log"
 LATEST_JSON="/tmp/fw_latest.json"
+VERSIONS_JSON="/tmp/fw_versions.json"
 RESOLVED_URL_FILE="/tmp/fw_resolved_url"
 CHANGELOG_TXT="/tmp/fw_changelog.txt"
 IMG_FILE="/tmp/autoupgrade.bin"
@@ -192,7 +189,6 @@ try_probe_candidate() {
 		rm -f "${LATEST_JSON}.tmp"
 		return 1
 	fi
-	# Match! Save resolved manifest and its parent directory URL
 	mv -f "${LATEST_JSON}.tmp" "$LATEST_JSON"
 	local parent_dir="${cand_url%/*}"
 	printf '%s\n%s\n' "$cand_url" "$parent_dir" > "$RESOLVED_URL_FILE"
@@ -201,17 +197,15 @@ try_probe_candidate() {
 
 extract_html_subdirs() {
 	local html_file="$1"
-	# Extract clean relative directory names from Apache/Nginx/uhttpd HTML index
 	grep -oE 'href=["'\''][^"'\''?#]+/["'\'']' "$html_file" 2>/dev/null \
 		| sed -E "s/^href=['\"]//;s/['\"]$//;s:/$::" \
 		| awk -F'/' '{ d=$NF; if (d != "" && d != "." && d != ".." && d !~ /^[a-z]+:/) print d }' \
-		| sort -u
+		| sort -ru
 }
 
 probe_subdirectories() {
 	local base="$1" branch="$2" board="$3" board_raw="$4"
 
-	# 1. If user entered a direct .json URL
 	case "$base" in
 		*.json)
 			try_probe_candidate "$base" && return 0
@@ -219,10 +213,6 @@ probe_subdirectories() {
 			;;
 	esac
 
-	# 2. Fast deterministic candidates covering all common URL entry depths:
-	#    - base = .../update                -> base/<branch>/<board>/latest.json
-	#    - base = .../update/19.07          -> base/<board>/latest.json
-	#    - base = .../update/19.07/<board>  -> base/latest.json
 	local c
 	for c in \
 		"${base}/${branch}/${board}/latest.json" \
@@ -236,7 +226,6 @@ probe_subdirectories() {
 		fi
 	done
 
-	# 3. Dynamic HTML directory probing (1 level down under base) so custom subdir layouts still work
 	local idx_tmp="/tmp/fw_dir_idx.html"
 	if http_fetch "${base}/" "$idx_tmp" 12; then
 		local sub
@@ -255,6 +244,91 @@ probe_subdirectories() {
 		rm -f "$idx_tmp"
 	fi
 	return 1
+}
+
+discover_all_versions() {
+	local resolved_dir="$1"
+	local board_idx="/tmp/fw_board_idx.html"
+	local vtmp="/tmp/fw_ver_item.json"
+	local out_tmp="${VERSIONS_JSON}.tmp"
+	local latest_md5 count=0
+
+	latest_md5="$(json_val "$LATEST_JSON" md5)"
+	printf '[\n' > "$out_tmp"
+
+	if [ -n "$resolved_dir" ] && http_fetch "${resolved_dir}/" "$board_idx" 12; then
+		local sub
+		for sub in $(extract_html_subdirs "$board_idx"); do
+			[ "$count" -ge 25 ] && break
+			# Only accept safe directory names
+			case "$sub" in
+				*[!A-Za-z0-9._-]*) continue ;;
+			esac
+			rm -f "$vtmp"
+			if http_fetch "${resolved_dir}/${sub}/version.json" "$vtmp" 10; then
+				if board_matches_file "$vtmp"; then
+					local v_md5 v_ver
+					v_md5="$(json_val "$vtmp" md5)"
+					v_ver="$(json_val "$vtmp" version)"
+					if [ -n "$v_md5" ] && [ -n "$v_ver" ]; then
+						[ "$count" -gt 0 ] && printf ',\n' >> "$out_tmp"
+						# Inject subdir id & is_latest cleanly via lua env vars (Lua 5.1 -e has no arg[])
+						FW_F="$vtmp" FW_SUB="$sub" FW_LMD5="$latest_md5" lua -e '
+							local jsonc = require "luci.jsonc"
+							local f = io.open(os.getenv("FW_F"), "r")
+							local d = f and jsonc.parse(f:read("*a")) or nil
+							if f then f:close() end
+							if d then
+								d.dir = os.getenv("FW_SUB")
+								d.is_latest = (d.md5 == os.getenv("FW_LMD5"))
+								io.write(jsonc.stringify(d))
+							end
+						' >> "$out_tmp" 2>/dev/null && count=$((count + 1))
+					fi
+				fi
+			fi
+		done
+		rm -f "$board_idx" "$vtmp"
+	fi
+
+	# Fallback to latest.json if directory index didn't yield version.json entries
+	if [ "$count" -eq 0 ] && [ -s "$LATEST_JSON" ]; then
+		FW_F="$LATEST_JSON" lua -e '
+			local jsonc = require "luci.jsonc"
+			local f = io.open(os.getenv("FW_F"), "r")
+			local d = f and jsonc.parse(f:read("*a")) or nil
+			if f then f:close() end
+			if d then
+				local dir = (d.file or ""):match("^([^/]+)/") or d.date or "latest"
+				d.dir = dir
+				d.is_latest = true
+				io.write(jsonc.stringify(d))
+			end
+		' >> "$out_tmp" 2>/dev/null
+	fi
+
+	printf '\n]\n' >> "$out_tmp"
+	# Sort discovered versions newest-first by build_time (fallback to date/dir)
+	FW_F="$out_tmp" lua -e '
+		local jsonc = require "luci.jsonc"
+		local p = os.getenv("FW_F")
+		local f = io.open(p, "r")
+		local arr = f and jsonc.parse(f:read("*a")) or nil
+		if f then f:close() end
+		if type(arr) == "table" and #arr > 1 then
+			table.sort(arr, function(a, b)
+				local ka = (a.build_time or a.date or a.dir or "")
+				local kb = (b.build_time or b.date or b.dir or "")
+				return ka > kb
+			end)
+			local wf = io.open(p, "w")
+			if wf then
+				wf:write(jsonc.stringify(arr))
+				wf:close()
+			end
+		end
+	' 2>/dev/null || true
+	mv -f "$out_tmp" "$VERSIONS_JSON"
 }
 
 do_check() {
@@ -296,26 +370,29 @@ do_check() {
 	uci set autoupgrade.state.last_check="$(date '+%Y-%m-%d %H:%M:%S')"
 	uci commit autoupgrade 2>/dev/null
 
-	# Fetch changelog relative to resolved_dir (domain-independent!)
+	# Discover all available historical versions under resolved_dir for upgrade/downgrade dropdown
+	discover_all_versions "$resolved_dir"
+
 	cl_rel="$(json_val "$LATEST_JSON" changelog)"
 	if [ -n "$cl_rel" ] && [ -n "$resolved_dir" ]; then
 		http_fetch "${resolved_dir}/${cl_rel}" "${CHANGELOG_TXT}.tmp" 15 && mv -f "${CHANGELOG_TXT}.tmp" "$CHANGELOG_TXT" || rm -f "${CHANGELOG_TXT}.tmp"
 	fi
 
-	log_msg "探测成功: $resolved_json -> 版本 $r_ver (MD5=$r_md5)"
+	log_msg "探测成功: $resolved_json -> 最新版本 $r_ver (MD5=$r_md5)"
 
 	if is_already_installed; then
-		log_msg "检查完成：云端版本 $r_ver 已是当前已安装版本，无需升级"
-		set_status "up_to_date" "当前已是最新版本 ($r_ver)"
+		log_msg "检查完成：云端最新版本 $r_ver 已是当前已安装版本"
+		set_status "up_to_date" "当前已是最新版本"
 		return 0
 	fi
 
 	log_msg "发现新版本: $r_ver (MD5=$r_md5)"
-	set_status "update_available" "发现新版本 $r_ver"
+	set_status "update_available" "发现新版本"
 	return 0
 }
 
 do_download() {
+	local target_dir="$1"
 	ensure_uci_sections
 	local base
 	base="$(get_base_url)"
@@ -329,26 +406,62 @@ do_download() {
 		do_check || return 1
 	fi
 
-	if ! board_matches; then
-		log_msg "下载中止：机型不匹配"
+	local resolved_dir meta_file="$LATEST_JSON"
+	resolved_dir="$(sed -n '2p' "$RESOLVED_URL_FILE" 2>/dev/null)"
+
+	# If a specific historical/selected version directory was requested, fetch its version.json
+	if [ -n "$target_dir" ]; then
+		case "$target_dir" in
+			*[!A-Za-z0-9._-]*)
+				log_msg "下载中止：非法版本目录名 ($target_dir)"
+				set_status "error" "非法版本目录名"
+				return 1
+				;;
+		esac
+		meta_file="/tmp/fw_selected.json"
+		if ! http_fetch "${resolved_dir}/${target_dir}/version.json" "$meta_file" 15; then
+			# Fallback to LATEST_JSON if selected matches latest dir
+			local ldir
+			ldir="$(json_val "$LATEST_JSON" date)"
+			if [ "$target_dir" = "$ldir" ] || [ "$target_dir" = "latest" ]; then
+				meta_file="$LATEST_JSON"
+			else
+				log_msg "下载中止：无法读取 ${target_dir}/version.json"
+				set_status "error" "无法获取所选版本 (${target_dir}) 的校验信息"
+				return 1
+			fi
+		fi
+	fi
+
+	if ! board_matches_file "$meta_file"; then
+		log_msg "下载中止：所选固件机型与本机 $(get_board_raw) 不匹配"
 		set_status "error" "机型不匹配，已中止下载"
 		return 1
 	fi
 
-	local resolved_dir board r_ver r_file r_url r_size r_md5 r_sha
-	resolved_dir="$(sed -n '2p' "$RESOLVED_URL_FILE" 2>/dev/null)"
+	local board r_ver r_btime r_file r_url r_size r_md5 r_sha
 	board="$(get_board_slug)"
-	r_ver="$(json_val "$LATEST_JSON" version)"
-	r_file="$(json_val "$LATEST_JSON" file)"
-	r_size="$(json_val "$LATEST_JSON" size)"
-	r_md5="$(json_val "$LATEST_JSON" md5)"
-	r_sha="$(json_val "$LATEST_JSON" sha256)"
+	r_ver="$(json_val "$meta_file" version)"
+	r_btime="$(json_val "$meta_file" build_time)"
+	[ -n "$r_btime" ] || r_btime="$(json_val "$meta_file" date)"
+	r_file="$(json_val "$meta_file" file)"
+	r_size="$(json_val "$meta_file" size)"
+	r_md5="$(json_val "$meta_file" md5)"
+	r_sha="$(json_val "$meta_file" sha256)"
 
-	# Prefer relative path under resolved_dir so domain changes NEVER break downloads!
 	if [ -n "$resolved_dir" ] && [ -n "$r_file" ]; then
-		r_url="${resolved_dir}/${r_file}"
+		case "$r_file" in
+			*/*) r_url="${resolved_dir}/${r_file}" ;;
+			*)
+				if [ -n "$target_dir" ]; then
+					r_url="${resolved_dir}/${target_dir}/${r_file}"
+				else
+					r_url="${resolved_dir}/${r_file}"
+				fi
+				;;
+		esac
 	else
-		r_url="$(json_val "$LATEST_JSON" url)"
+		r_url="$(json_val "$meta_file" url)"
 	fi
 	[ -n "$r_size" ] || r_size=0
 
@@ -358,8 +471,8 @@ do_download() {
 		if [ "$cur_md5" = "$r_md5" ]; then
 			actual_md5="$(md5sum "$IMG_FILE" 2>/dev/null | awk '{print $1}')"
 			if [ "$actual_md5" = "$r_md5" ]; then
-				log_msg "固件 $r_ver 已存在于 /tmp 且 MD5 校验有效，跳过重复下载"
-				set_status "ready" "已下载并校验通过 ($r_ver)" "$r_size" "$r_size"
+				log_msg "所选固件 (${r_btime}) 已存在于 /tmp 且 MD5 校验有效，跳过重复下载"
+				set_status "ready" "已下载校验通过 (${r_btime})" "$r_size" "$r_size"
 				return 0
 			fi
 		fi
@@ -375,14 +488,14 @@ do_download() {
 	fi
 
 	rm -f "$IMG_PART" "$READY_FILE"
-	log_msg "开始下载固件 $r_ver -> $IMG_PART ($r_url)"
-	set_status "downloading" "正在下载 $r_ver 到 /tmp ..." 0 "$r_size"
+	log_msg "开始下载固件 (${r_btime}) -> $IMG_PART ($r_url)"
+	set_status "downloading" "正在下载 ${r_btime} 到 /tmp ..." 0 "$r_size"
 
 	(
 		while [ -f "$IMG_PART" ] || [ -d "$LOCK_DIR" ]; do
 			if [ -f "$IMG_PART" ]; then
 				cur="$(wc -c < "$IMG_PART" 2>/dev/null || echo 0)"
-				set_status "downloading" "正在下载 $r_ver 到 /tmp ..." "$cur" "$r_size"
+				set_status "downloading" "正在下载 ${r_btime} 到 /tmp ..." "$cur" "$r_size"
 			fi
 			sleep 1
 		done
@@ -453,6 +566,8 @@ do_download() {
 	mv -f "$IMG_PART" "$IMG_FILE"
 	cat > "$READY_FILE" <<-REOF
 		VERSION=$r_ver
+		BUILD_TIME=$r_btime
+		DIR=${target_dir:-latest}
 		MD5=$r_md5
 		SHA256=$r_sha
 		SIZE=$got_size
@@ -460,8 +575,8 @@ do_download() {
 		BOARD=$board
 		VERIFIED_AT=$(date '+%Y-%m-%d %H:%M:%S')
 	REOF
-	set_status "ready" "固件 $r_ver 已下载至 /tmp，MD5 + SHA256 + sysupgrade 校验全部通过" "$got_size" "$got_size"
-	log_msg "固件已就绪，等待刷写：$IMG_FILE ($r_ver)"
+	set_status "ready" "已下载校验通过 (${r_btime})" "$got_size" "$got_size"
+	log_msg "固件已就绪，等待刷写：$IMG_FILE (${r_btime})"
 	return 0
 }
 
@@ -473,8 +588,9 @@ do_flash() {
 		return 1
 	fi
 
-	local r_ver r_md5 r_sha r_board local_slug
+	local r_ver r_btime r_md5 r_sha r_board local_slug
 	r_ver="$(sed -n 's/^VERSION=//p' "$READY_FILE" 2>/dev/null)"
+	r_btime="$(sed -n 's/^BUILD_TIME=//p' "$READY_FILE" 2>/dev/null)"
 	r_md5="$(sed -n 's/^MD5=//p' "$READY_FILE" 2>/dev/null)"
 	r_sha="$(sed -n 's/^SHA256=//p' "$READY_FILE" 2>/dev/null)"
 	r_board="$(sed -n 's/^BOARD=//p' "$READY_FILE" 2>/dev/null)"
@@ -512,12 +628,12 @@ do_flash() {
 	keep_cfg="$(uci_get main.keep_config 1)"
 	if [ "$keep_cfg" = "0" ]; then
 		keep_opt="-n"
-		log_msg "即将执行自动刷写升级（不保留配置）：$r_ver (MD5=$r_md5)"
+		log_msg "即将执行刷写（不保留配置）：${r_btime:-$r_ver} (MD5=$r_md5)"
 	else
 		keep_opt=""
-		log_msg "即将执行自动刷写升级（保留当前配置）：$r_ver (MD5=$r_md5)"
+		log_msg "即将执行刷写（保留当前配置）：${r_btime:-$r_ver} (MD5=$r_md5)"
 	fi
-	set_status "flashing" "正在刷写固件 $r_ver，路由器即将重启，请勿断电！"
+	set_status "flashing" "正在刷写固件 ${r_btime:-$r_ver}，路由器即将重启，请勿断电！"
 
 	( sleep 2; /sbin/sysupgrade $keep_opt "$IMG_FILE" ) >/dev/null 2>&1 &
 	return 0
@@ -541,7 +657,6 @@ do_sync_cron() {
 	fh="$(uci_get main.flash_hour 4)"
 	fm="$(uci_get main.flash_minute 30)"
 
-	# Passive safety: NEVER register cron jobs when base_url is empty!
 	if [ -n "$base" ] && { [ "$mode" = "download_only" ] || [ "$mode" = "auto" ]; }; then
 		local expr
 		case "$interval" in
@@ -570,28 +685,39 @@ do_sync_cron() {
 }
 
 do_clean() {
-	rm -f "$IMG_FILE" "$IMG_PART" "$READY_FILE" "$STATUS_FILE"
+	rm -f "$IMG_FILE" "$IMG_PART" "$READY_FILE" "$STATUS_FILE" /tmp/fw_selected.json
 	log_msg "已清理 /tmp 固件缓存"
 }
 
 do_mark_current() {
+	local target_dir="$1"
 	ensure_uci_sections
 	[ -n "$(get_base_url)" ] || { set_status "unconfigured" "未配置固件升级地址"; return 1; }
 	if [ ! -s "$LATEST_JSON" ]; then
 		do_check || return 1
 	fi
+	local meta_file="$LATEST_JSON"
+	if [ -n "$target_dir" ] && [ -s "$RESOLVED_URL_FILE" ]; then
+		local resolved_dir
+		resolved_dir="$(sed -n '2p' "$RESOLVED_URL_FILE" 2>/dev/null)"
+		case "$target_dir" in
+			*[!A-Za-z0-9._-]*) ;;
+			*) http_fetch "${resolved_dir}/${target_dir}/version.json" /tmp/fw_mark.json 10 && meta_file="/tmp/fw_mark.json" ;;
+		esac
+	fi
 	local r_ver r_md5 r_sha
-	r_ver="$(json_val "$LATEST_JSON" version)"
-	r_md5="$(json_val "$LATEST_JSON" md5)"
-	r_sha="$(json_val "$LATEST_JSON" sha256)"
+	r_ver="$(json_val "$meta_file" version)"
+	r_md5="$(json_val "$meta_file" md5)"
+	r_sha="$(json_val "$meta_file" sha256)"
+	rm -f /tmp/fw_mark.json
 	[ -n "$r_md5" ] || return 1
 	uci set autoupgrade.state.last_version="$r_ver"
 	uci set autoupgrade.state.last_md5="$r_md5"
 	uci set autoupgrade.state.last_sha256="$r_sha"
 	uci commit autoupgrade 2>/dev/null
 	rm -f "$IMG_FILE" "$IMG_PART" "$READY_FILE"
-	log_msg "已将当前系统标记为云端版本 $r_ver (MD5=$r_md5)，不再重复推送此版本"
-	set_status "up_to_date" "已标记当前系统为最新版本 ($r_ver)"
+	log_msg "已将当前系统标记为版本 $r_ver (MD5=$r_md5)"
+	set_status "up_to_date" "已标记当前系统为该版本"
 }
 
 do_cron_check() {
@@ -638,7 +764,7 @@ case "$1" in
 		;;
 	download)
 		acquire_lock || { echo "busy"; exit 0; }
-		do_download
+		do_download "$2"
 		;;
 	flash)
 		acquire_lock || { echo "busy"; exit 0; }
@@ -653,7 +779,7 @@ case "$1" in
 		;;
 	mark_current)
 		acquire_lock || { echo "busy"; exit 0; }
-		do_mark_current
+		do_mark_current "$2"
 		;;
 	cron_check)
 		acquire_lock || exit 0
@@ -664,7 +790,7 @@ case "$1" in
 		do_cron_flash
 		;;
 	*)
-		echo "Usage: $0 {check|download|flash|sync_cron|clean|mark_current|cron_check|cron_flash}"
+		echo "Usage: $0 {check|download [dir]|flash|sync_cron|clean|mark_current [dir]|cron_check|cron_flash}"
 		exit 1
 		;;
 esac

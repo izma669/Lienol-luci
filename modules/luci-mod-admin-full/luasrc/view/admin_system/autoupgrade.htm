@@ -108,17 +108,16 @@
 			<div class="au-card">
 				<h4><%:本机信息%></h4>
 				<div class="au-kv"><span class="k">当前模式：</span><span class="v" id="au_local_mode"><span class="au-badge au-b-gray">关闭</span></span></div>
-				<div class="au-kv"><span class="k">设备型号：</span><span class="v"><strong id="au_model">-</strong></span></div>
-				<div class="au-kv"><span class="k">机型标识：</span><span class="v"><code id="au_board">-</code> &nbsp;分支 <code id="au_branch">-</code></span></div>
+				<div class="au-kv"><span class="k">机型标识：</span><span class="v"><code id="au_board">-</code> &nbsp;分支 <code id="au_branch">-</code> <span id="au_model" style="color:#666;margin-left:4px;"></span></span></div>
 				<div class="au-kv"><span class="k">构建日期：</span><span class="v"><strong id="au_local_date" style="color:#0b5ed7;font-size:14px;">-</strong> <span id="au_kernel_ver" style="color:#666;"></span></span></div>
 				<div class="au-kv"><span class="k">本机 MD5：</span><span class="v" id="au_installed">-</span></div>
 				<div class="au-kv"><span class="k">/tmp 空间：</span><span class="v" id="au_tmp">-</span></div>
 				<div class="au-kv"><span class="k">定时任务：</span><span class="v" id="au_cron">-</span></div>
 			</div>
 			<div class="au-card">
-				<h4><%:云端最新版本与校验状态%></h4>
+				<h4><%:云端固件与版本选择（支持升/降级）%></h4>
 				<div class="au-kv"><span class="k">当前状态：</span><span class="v" id="au_state_badge"><span class="au-badge au-b-gray">读取中...</span></span></div>
-				<div class="au-kv"><span class="k">设备型号：</span><span class="v"><strong id="au_remote_model">-</strong></span></div>
+				<div class="au-kv"><span class="k">选择版本：</span><span class="v"><select class="cbi-input-select" id="au_ver_select" style="width:auto;min-width:220px;max-width:100%;" onchange="auOnVersionChange()"><option value="">尚未探测到版本</option></select></span></div>
 				<div class="au-kv"><span class="k">机型标识：</span><span class="v" id="au_remote_hw">-</span></div>
 				<div class="au-kv"><span class="k">构建日期：</span><span class="v"><strong id="au_remote_date" style="color:#1a7f37;font-size:14px;">尚未检查</strong> <span id="au_remote_kernel" style="color:#666;"></span> <span id="au_remote_size" style="color:#555;"></span> <span id="au_date_cmp"></span></span></div>
 				<div class="au-kv"><span class="k">云端 MD5：</span><span class="v"><code id="au_remote_md5">-</code></span></div>
@@ -134,14 +133,14 @@
 		<div class="au-actions">
 			<input type="button" class="cbi-button cbi-button-apply" id="btn_au_check" value="立即检查更新" onclick="auDoAction('check')" />
 			<input type="button" class="cbi-button cbi-button-action" id="btn_au_dl" value="下载并校验到 /tmp" onclick="auDoAction('download')" />
-			<input type="button" class="cbi-button cbi-button-reset" id="btn_au_flash" value="立即刷写升级" onclick="auConfirmFlash()" disabled="disabled" />
+			<input type="button" class="cbi-button cbi-button-reset" id="btn_au_flash" value="立即刷写所选固件" onclick="auConfirmFlash()" disabled="disabled" />
 			<input type="button" class="cbi-button" id="btn_au_mark" value="标记云端为当前已装版本" onclick="auDoAction('mark_current')" title="若本机已手动刷入云端同一版本，点此记录 MD5 防止自动升级重复刷写" />
 			<input type="button" class="cbi-button" id="btn_au_clean" value="清理 /tmp 缓存" onclick="auDoAction('clean')" />
 			<span id="au_op_msg" style="color:#0b5ed7;font-weight:600;"></span>
 		</div>
 
 		<div id="au_cl_box" style="display:none;margin-top:8px;">
-			<strong><%:云端更新日志 (changelog.txt)%>：</strong>
+			<strong id="au_cl_title"><%:所选版本更新日志 (changelog.txt)%>：</strong>
 			<pre id="au_changelog" class="au-pre"></pre>
 		</div>
 	</fieldset>
@@ -251,10 +250,16 @@
 <script type="text/javascript">//<![CDATA[
 var auStatusUrl = '<%=url("admin/system/flashops/autoupgrade_status")%>';
 var auActionUrl = '<%=url("admin/system/flashops/autoupgrade_action")%>';
+var auChangelogUrl = '<%=url("admin/system/flashops/autoupgrade_changelog")%>';
 var auToken = '<%=token%>';
 var auInited = false;
 var auReadyVer = '';
 var auReadyMd5 = '';
+var auLastData = null;
+var auVersions = [];
+var auSelectedDir = '';
+var auVerSig = '';
+var auChangelogCache = {};
 
 function pad2(n) { return (n < 10 ? '0' : '') + n; }
 
@@ -298,9 +303,127 @@ function fmtMB(bytes) {
 	return (bytes / 1048576).toFixed(2) + ' MB';
 }
 
+function getSelectedVersionObj() {
+	for (var i = 0; i < auVersions.length; i++) {
+		if (auVersions[i].dir === auSelectedDir) return auVersions[i];
+	}
+	if (auVersions.length > 0) return auVersions[0];
+	return (auLastData && auLastData.remote) ? auLastData.remote : null;
+}
+
+function renderSelectedVersion() {
+	var d = auLastData;
+	if (!d) return;
+	var v = getSelectedVersionObj();
+	var rHwEl = document.getElementById('au_remote_hw');
+	if (v && v.board) {
+		var hwHtml = '<code>' + v.board + '</code>';
+		if (v.branch) hwHtml += ' &nbsp;分支 <code>' + v.branch + '</code>';
+		if (v.board === d.board || v.board_name === d.board) {
+			hwHtml += ' <span class="au-badge au-b-green">机型匹配</span>';
+		} else {
+			hwHtml += ' <span class="au-badge au-b-red">机型不匹配</span>';
+		}
+		rHwEl.innerHTML = hwHtml;
+	} else {
+		rHwEl.textContent = '-';
+	}
+
+	var rBuild = (v && (v.build_time || v.date)) ? (v.build_time || v.date) : '尚未检查';
+	document.getElementById('au_remote_date').textContent = rBuild;
+	document.getElementById('au_remote_kernel').textContent = (v && v.kernel) ? ('(内核 ' + v.kernel + ')') : '';
+	document.getElementById('au_remote_size').textContent = (v && v.size) ? ('(' + fmtMB(v.size) + ')') : '';
+	document.getElementById('au_remote_md5').textContent = (v && v.md5) ? v.md5 : '-';
+
+	var cmpEl = document.getElementById('au_date_cmp');
+	if (v && v.build_time && d.local_build_time && /^\d{4}-\d{2}-\d{2}/.test(d.local_build_time)) {
+		if (v.build_time > d.local_build_time) {
+			cmpEl.innerHTML = '<span class="au-badge au-b-yellow">比本机更新（升级）</span>';
+		} else if (v.build_time === d.local_build_time) {
+			cmpEl.innerHTML = '<span class="au-badge au-b-green">与本机相同</span>';
+		} else {
+			cmpEl.innerHTML = '<span class="au-badge au-b-blue">早于本机（可降级）</span>';
+		}
+	} else {
+		cmpEl.innerHTML = '';
+	}
+
+	// Update local MD5 match badge against selected version
+	var instEl = document.getElementById('au_installed');
+	if (d.last_md5) {
+		var md5Match = (v && v.md5 && v.md5 === d.last_md5)
+			? ' <span class="au-badge au-b-green">与所选版本一致</span>' : '';
+		instEl.innerHTML = '<code>' + d.last_md5 + '</code>' + md5Match;
+	} else {
+		instEl.innerHTML = '<span style="color:#666;">尚未记录（若已刷同版可点下方标记）</span>';
+	}
+
+	// Sync /tmp cache indicator against selected version
+	var rdEl = document.getElementById('au_ready_info');
+	if (d.ready && d.ready.version) {
+		var rdLabel = d.ready.build_time || d.ready.version;
+		var mismatch = (v && v.md5 && d.ready.md5 && v.md5 !== d.ready.md5)
+			? ' <span class="au-badge au-b-yellow">与所选版本不同，请先重新下载</span>' : '';
+		rdEl.innerHTML = '<span class="au-badge au-b-green">校验通过</span> '
+			+ rdLabel + ' (' + fmtMB(d.ready.size) + ')' + mismatch;
+	}
+
+	// Update changelog display for selected version
+	var clBox = document.getElementById('au_cl_box');
+	var clTitle = document.getElementById('au_cl_title');
+	var clPre = document.getElementById('au_changelog');
+	if (v && v.dir) {
+		clTitle.textContent = '版本 ' + (v.build_time || v.dir) + ' 更新日志 (changelog.txt)：';
+		if (auChangelogCache[v.dir] !== undefined) {
+			if (auChangelogCache[v.dir]) {
+				clBox.style.display = 'block';
+				clPre.textContent = auChangelogCache[v.dir];
+			} else {
+				clBox.style.display = 'none';
+			}
+		} else if (v.is_latest && d.changelog) {
+			auChangelogCache[v.dir] = d.changelog;
+			clBox.style.display = 'block';
+			clPre.textContent = d.changelog;
+		} else {
+			clBox.style.display = 'block';
+			clPre.textContent = '正在加载该版本的更新日志...';
+			auFetchChangelog(v.dir);
+		}
+	} else if (d.changelog) {
+		clBox.style.display = 'block';
+		clPre.textContent = d.changelog;
+	} else {
+		clBox.style.display = 'none';
+	}
+}
+
+function auFetchChangelog(dir) {
+	if (!dir) return;
+	var x = new XMLHttpRequest();
+	x.open('GET', auChangelogUrl + '?dir=' + encodeURIComponent(dir) + '&_=' + Date.now(), true);
+	x.onreadystatechange = function() {
+		if (x.readyState === 4 && x.status === 200) {
+			try {
+				var r = JSON.parse(x.responseText);
+				auChangelogCache[dir] = (r && r.changelog) ? r.changelog : '';
+				if (auSelectedDir === dir) renderSelectedVersion();
+			} catch(e) {}
+		}
+	};
+	x.send(null);
+}
+
+function auOnVersionChange() {
+	var sel = document.getElementById('au_ver_select');
+	auSelectedDir = sel.value || '';
+	renderSelectedVersion();
+}
+
 function renderStatus(d) {
 	if (!d) return;
-	document.getElementById('au_model').textContent = d.model || '-';
+	auLastData = d;
+	document.getElementById('au_model').textContent = d.model ? ('(' + d.model + ')') : '';
 	document.getElementById('au_board').textContent = d.board || '-';
 	document.getElementById('au_branch').textContent = d.branch || '-';
 	document.getElementById('au_local_date').textContent = d.local_build_time || '-';
@@ -344,38 +467,44 @@ function renderStatus(d) {
 	if (showMsg && msg) badgeHtml += ' <span style="color:#c92a2a;margin-left:4px;">' + msg + '</span>';
 	document.getElementById('au_state_badge').innerHTML = badgeHtml;
 
-	document.getElementById('au_remote_model').textContent = (d.remote && d.remote.model) ? d.remote.model : ((d.remote && d.remote.board === d.board && d.model) ? d.model : '-');
-	var rHwEl = document.getElementById('au_remote_hw');
-	if (d.remote && d.remote.board) {
-		var hwHtml = '<code>' + d.remote.board + '</code>';
-		if (d.remote.branch) hwHtml += ' &nbsp;分支 <code>' + d.remote.branch + '</code>';
-		if (d.remote.board === d.board || d.remote.board_name === d.board) {
-			hwHtml += ' <span class="au-badge au-b-green">机型匹配</span>';
-		} else {
-			hwHtml += ' <span class="au-badge au-b-red">机型不匹配</span>';
-		}
-		rHwEl.innerHTML = hwHtml;
-	} else {
-		rHwEl.textContent = '-';
+	// Populate version selector dropdown (preserving user selection across polls)
+	var vlist = (d.versions && d.versions.length > 0) ? d.versions : (d.remote ? [d.remote] : []);
+	var sig = '';
+	for (var vi = 0; vi < vlist.length; vi++) {
+		sig += (vlist[vi].dir || vlist[vi].date || '') + ':' + (vlist[vi].md5 || '') + '|';
 	}
-	document.getElementById('au_remote_kernel').textContent = (d.remote && d.remote.kernel) ? ('(内核 ' + d.remote.kernel + ')') : '';
-
-	var rBuild = (d.remote && (d.remote.build_time || d.remote.date)) ? (d.remote.build_time || d.remote.date) : '尚未检查';
-	document.getElementById('au_remote_date').textContent = rBuild;
-	var cmpEl = document.getElementById('au_date_cmp');
-	if (d.remote && d.remote.build_time && d.local_build_time && /^\d{4}-\d{2}-\d{2}/.test(d.local_build_time)) {
-		if (d.remote.build_time > d.local_build_time) {
-			cmpEl.innerHTML = '<span class="au-badge au-b-yellow">比本机更新</span>';
-		} else if (d.remote.build_time === d.local_build_time) {
-			cmpEl.innerHTML = '<span class="au-badge au-b-green">与本机相同</span>';
+	if (sig !== auVerSig) {
+		auVerSig = sig;
+		auVersions = vlist;
+		auChangelogCache = {};
+		var sel = document.getElementById('au_ver_select');
+		sel.innerHTML = '';
+		if (vlist.length === 0) {
+			var eo = document.createElement('option');
+			eo.value = '';
+			eo.textContent = '尚未探测到版本';
+			sel.appendChild(eo);
+			auSelectedDir = '';
 		} else {
-			cmpEl.innerHTML = '<span class="au-badge au-b-gray">早于本机</span>';
+			var foundSel = false;
+			for (var vj = 0; vj < vlist.length; vj++) {
+				var item = vlist[vj];
+				var dirKey = item.dir || item.date || '';
+				var opt = document.createElement('option');
+				opt.value = dirKey;
+				var lbl = (item.build_time || item.date || dirKey);
+				if (item.is_latest) lbl += '  [最新]';
+				else if (item.build_time && d.local_build_time && item.build_time < d.local_build_time) lbl += '  [历史/可降级]';
+				else lbl += '  [历史]';
+				opt.textContent = lbl;
+				sel.appendChild(opt);
+				if (dirKey === auSelectedDir) foundSel = true;
+			}
+			if (!foundSel) auSelectedDir = vlist[0].dir || vlist[0].date || '';
+			sel.value = auSelectedDir;
 		}
-	} else {
-		cmpEl.innerHTML = '';
 	}
-	document.getElementById('au_remote_size').textContent = (d.remote && d.remote.size) ? ('(' + fmtMB(d.remote.size) + ')') : '';
-	document.getElementById('au_remote_md5').textContent = (d.remote && d.remote.md5) ? d.remote.md5 : '-';
+	renderSelectedVersion();
 	document.getElementById('au_resolved_url').textContent = d.resolved_url || '未探测';
 	document.getElementById('au_last_check_wrap').textContent = d.last_check ? ('(检查于 ' + d.last_check + ')') : '';
 	document.getElementById('btn_au_check').disabled = !hasUrl;
@@ -394,10 +523,10 @@ function renderStatus(d) {
 
 	var flashBtn = document.getElementById('btn_au_flash');
 	if (d.ready && d.ready.version) {
-		auReadyVer = d.ready.version;
+		auReadyVer = d.ready.build_time || d.ready.version;
 		auReadyMd5 = d.ready.md5 || '';
 		document.getElementById('au_ready_info').innerHTML = '<span class="au-badge au-b-green">校验通过</span> '
-			+ d.ready.version + ' (' + fmtMB(d.ready.size) + ', ' + (d.ready.verified_at || '') + ')';
+			+ auReadyVer + ' (' + fmtMB(d.ready.size) + ')';
 		flashBtn.disabled = false;
 	} else {
 		auReadyVer = '';
@@ -406,13 +535,7 @@ function renderStatus(d) {
 		flashBtn.disabled = true;
 	}
 
-	var clBox = document.getElementById('au_cl_box');
-	if (d.changelog && d.changelog.length > 0) {
-		clBox.style.display = 'block';
-		document.getElementById('au_changelog').textContent = d.changelog;
-	} else {
-		clBox.style.display = 'none';
-	}
+
 
 	document.getElementById('au_log').textContent = (d.log && d.log.length > 0) ? d.log : '暂无日志';
 
@@ -460,7 +583,11 @@ function auPost(params, cb) {
 function auDoAction(act) {
 	var msg = document.getElementById('au_op_msg');
 	msg.textContent = '已提交任务，正在执行...';
-	auPost('act=' + encodeURIComponent(act), function(ok, r) {
+	var extra = '';
+	if ((act === 'download' || act === 'mark_current') && auSelectedDir) {
+		extra = '&dir=' + encodeURIComponent(auSelectedDir);
+	}
+	auPost('act=' + encodeURIComponent(act) + extra, function(ok, r) {
 		msg.textContent = ok ? (r.msg || '操作已启动') : ((r && r.error) || '操作失败');
 		setTimeout(auPoll, 500);
 	});
@@ -468,8 +595,15 @@ function auDoAction(act) {
 
 function auConfirmFlash() {
 	if (!auReadyVer) return;
+	var sel = getSelectedVersionObj();
+	if (sel && sel.md5 && auReadyMd5 && sel.md5 !== auReadyMd5) {
+		alert('当前 /tmp 中缓存的固件是 ' + auReadyVer + '，与下拉框选中的版本 (' + (sel.build_time || sel.dir) + ') 不一致！\n请先点击「下载并校验到 /tmp」下载所选版本后再刷写。');
+		return;
+	}
 	var keep = document.getElementById('au_keep_config').checked;
-	var tip = '确认立即刷写已校验通过的固件 ' + auReadyVer + '？\n'
+	var isDowngrade = (auLastData && auLastData.local_build_time && /^\d{4}-\d{2}-\d{2}/.test(auLastData.local_build_time) && auReadyVer < auLastData.local_build_time);
+	var tip = (isDowngrade ? '【注意：本次为降级刷写，目标固件构建日期早于当前系统】\n\n' : '')
+		+ '确认立即刷写已校验通过的固件 ' + auReadyVer + '？\n'
 		+ 'MD5: ' + auReadyMd5 + '\n'
 		+ '配置策略: ' + (keep ? '保留当前配置' : '不保留配置（恢复出厂）') + '\n\n'
 		+ '刷写期间路由器将自动重启，请切勿断电！';
