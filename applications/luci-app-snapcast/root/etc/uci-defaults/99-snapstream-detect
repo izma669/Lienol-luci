@@ -1,3 +1,4 @@
 #!/bin/sh
-[ -x /etc/init.d/snapstream-detect ] && /etc/init.d/snapstream-detect enable
+# Disabled by default: audiomix Loopback bus + audiomix-tee now keeps Snapserver sampleformat synchronized without 1s polling.
+[ -x /etc/init.d/snapstream-detect ] && /etc/init.d/snapstream-detect disable
 exit 0

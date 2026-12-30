@@ -1,0 +1,28 @@
+#!/bin/sh /etc/rc.common
+START=96
+USE_PROCD=1
+
+start_service() {
+	if ! grep -q '\[Loopback' /proc/asound/cards 2>/dev/null; then
+		insmod /lib/modules/$(uname -r)/snd-aloop.ko enable=1,0 pcm_substreams=2,2 index=5 id=Loopback 2>/dev/null || true
+		sleep 1
+	fi
+	local rate format
+	rate=$(uci -q get audiomix.main.rate)
+	format=$(uci -q get audiomix.main.format)
+	case "$rate" in 44100|48000) ;; *) rate=44100 ;; esac
+	case "$format" in S16_LE|S24_LE|S32_LE) ;; *) format=S16_LE ;; esac
+
+	procd_open_instance
+	procd_set_param command /usr/bin/audiomix-tee \
+		--capture hw:Loopback,1,0 \
+		--fifo /tmp/snapfifo \
+		--rate "$rate" \
+		--format "$format" \
+		--channels 2 \
+		--usb-card auto \
+		--silence-gate 3
+	procd_set_param nice -10
+	procd_set_param respawn 3600 2 0
+	procd_close_instance
+}

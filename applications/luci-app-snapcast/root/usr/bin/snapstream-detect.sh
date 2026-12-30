@@ -6,14 +6,14 @@ API=http://127.0.0.1:3689/api
 CONF=/etc/snapserver.conf
 LAST=/tmp/snapstream.last_rate
 
-wget -qO /tmp/ss-player.json "$API/player" 2>/dev/null
+wget -T 2 -t 1 -qO /tmp/ss-player.json "$API/player" 2>/dev/null
 item=$(/usr/bin/jsonfilter -i /tmp/ss-player.json -e '@.item_id' 2>/dev/null)
 rate=""
 if [ -n "$item" ] && [ "$item" != "0" ]; then
-	wget -qO /tmp/ss-queue.json "$API/queue" 2>/dev/null
+	wget -T 2 -t 1 -qO /tmp/ss-queue.json "$API/queue" 2>/dev/null
 	track=$(/usr/bin/jsonfilter -i /tmp/ss-queue.json -e "@.items[@.id=$item].track_id" 2>/dev/null)
 	if [ -n "$track" ]; then
-		wget -qO /tmp/ss-track.json "$API/library/tracks/$track" 2>/dev/null
+		wget -T 2 -t 1 -qO /tmp/ss-track.json "$API/library/tracks/$track" 2>/dev/null
 		rate=$(/usr/bin/jsonfilter -i /tmp/ss-track.json -e '@.samplerate' 2>/dev/null)
 	fi
 fi

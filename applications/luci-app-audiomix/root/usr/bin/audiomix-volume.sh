@@ -26,10 +26,12 @@ case "$TARGET" in
 		fi
 		;;
 	sw:owntone_vol)
-		CARD=$(first_card); [ -n "$CARD" ] || CARD="$CONFIG_CARD"
-		control=owntone_vol
-		if ! amixer -c "$CARD" scontrols 2>/dev/null | grep -q "'$control'"; then
-			control=$(amixer -c "$CARD" scontrols 2>/dev/null | sed -n "s/.*'\([^']*\)'.*/\1/p" | head -n 1)
+		if amixer -c Loopback scontrols 2>/dev/null | grep -q "'owntone_vol'"; then
+			CARD=Loopback
+			control=owntone_vol
+		else
+			CARD=$(first_card); [ -n "$CARD" ] || CARD="$CONFIG_CARD"
+			control=owntone_vol
 		fi
 		;;
 	hw:*)

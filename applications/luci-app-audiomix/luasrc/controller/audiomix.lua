@@ -10,6 +10,7 @@ function index()
 	entry({"admin", "multimedia", "audiomix", "schedule"}, call("action_schedule")).leaf = true
 	entry({"admin", "multimedia", "audiomix", "init"}, call("action_init")).leaf = true
 	entry({"admin", "multimedia", "audiomix", "targets"}, call("action_targets")).leaf = true
+	entry({"admin", "multimedia", "audiomix", "fifo_usage"}, call("action_fifo_usage")).leaf = true
 end
 
 function action_apply()
@@ -132,4 +133,15 @@ function action_targets()
 	end
 	luci.http.prepare_content("application/json")
 	luci.http.write_json({ targets = targets })
+end
+
+function action_fifo_usage()
+	local sys = require "luci.sys"
+	local out = sys.exec("/usr/bin/fifo-usage /tmp/snapfifo 2>/dev/null") or ""
+	local used, cap = out:match("(%d+)%s+(%d+)")
+	luci.http.prepare_content("application/json")
+	luci.http.write_json({
+		used = tonumber(used) or 0,
+		cap  = tonumber(cap) or 0,
+	})
 end
