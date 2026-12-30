@@ -1,0 +1,580 @@
+#!/bin/sh
+# OpenWrt Brick-Proof Auto-Upgrade Engine
+# Supports: check / download (to /tmp + MD5 + SHA256 + sysupgrade -T) / flash / sync_cron / cron_check / cron_flash / clean / mark_current
+
+LOCK_DIR="/var/lock/fw-autoupgrade.lock"
+LOCK_HELD=0
+LOG_FILE="/tmp/fw-autoupgrade.log"
+LATEST_JSON="/tmp/fw_latest.json"
+CHANGELOG_TXT="/tmp/fw_changelog.txt"
+IMG_FILE="/tmp/autoupgrade.bin"
+IMG_PART="/tmp/autoupgrade.bin.part"
+READY_FILE="/tmp/autoupgrade.ready"
+STATUS_FILE="/tmp/fw_autoupgrade.status"
+CRON_FILE="/etc/crontabs/root"
+CRON_TAG="# fw-autoupgrade"
+
+log_msg() {
+	local ts msg
+	ts="$(date '+%Y-%m-%d %H:%M:%S')"
+	msg="[$ts] $*"
+	echo "$msg" >> "$LOG_FILE"
+	logger -t fw-autoupgrade "$*"
+	# Keep log under 300 lines
+	if [ "$(wc -l < "$LOG_FILE" 2>/dev/null || echo 0)" -gt 300 ]; then
+		tail -n 200 "$LOG_FILE" > "${LOG_FILE}.tmp" && mv -f "${LOG_FILE}.tmp" "$LOG_FILE"
+	fi
+}
+
+set_status() {
+	local st="$1" msg="$2" dl_cur="${3:-0}" dl_tot="${4:-0}"
+	cat > "${STATUS_FILE}.tmp" <<-SEOF
+		STATE=$st
+		MSG=$msg
+		DL_CUR=$dl_cur
+		DL_TOT=$dl_tot
+		UPDATED=$(date +%s)
+	SEOF
+	mv -f "${STATUS_FILE}.tmp" "$STATUS_FILE"
+}
+
+acquire_lock() {
+	mkdir -p /var/lock 2>/dev/null
+	if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+		if [ -f "$LOCK_DIR/pid" ]; then
+			local lpid
+			lpid="$(cat "$LOCK_DIR/pid" 2>/dev/null)"
+			if [ -n "$lpid" ] && ! kill -0 "$lpid" 2>/dev/null; then
+				rm -rf "$LOCK_DIR" 2>/dev/null
+				mkdir "$LOCK_DIR" 2>/dev/null || return 1
+			else
+				return 1
+			fi
+		else
+			return 1
+		fi
+	fi
+	echo "$$" > "$LOCK_DIR/pid"
+	LOCK_HELD=1
+	trap 'release_lock' EXIT INT TERM
+	return 0
+}
+
+release_lock() {
+	if [ "$LOCK_HELD" -eq 1 ]; then
+		rm -rf "$LOCK_DIR" 2>/dev/null
+		LOCK_HELD=0
+	fi
+}
+
+uci_get() {
+	uci -q get "autoupgrade.$1" 2>/dev/null || echo "$2"
+}
+
+ensure_uci_sections() {
+	[ -f /etc/config/autoupgrade ] || touch /etc/config/autoupgrade
+	uci -q get autoupgrade.main >/dev/null 2>&1 || {
+		uci set autoupgrade.main=autoupgrade
+		uci set autoupgrade.main.mode='disabled'
+		uci set autoupgrade.main.base_url='http://huangdi98.x3322.net:880/sda1/tools/openwrt/update'
+		uci set autoupgrade.main.branch='auto'
+		uci set autoupgrade.main.check_interval='daily'
+		uci set autoupgrade.main.check_weekday='0'
+		uci set autoupgrade.main.check_hour='3'
+		uci set autoupgrade.main.check_minute='0'
+		uci set autoupgrade.main.flash_mode='scheduled'
+		uci set autoupgrade.main.flash_hour='4'
+		uci set autoupgrade.main.flash_minute='30'
+		uci set autoupgrade.main.keep_config='1'
+	}
+	uci -q get autoupgrade.state >/dev/null 2>&1 || {
+		uci set autoupgrade.state=state
+	}
+	uci commit autoupgrade 2>/dev/null
+}
+
+get_board_raw() {
+	cat /tmp/sysinfo/board_name 2>/dev/null | tr -d '\r\n'
+}
+
+get_board_slug() {
+	get_board_raw | tr ',' '_' | tr -cd 'A-Za-z0-9._-'
+}
+
+get_branch() {
+	local br
+	br="$(uci_get main.branch auto)"
+	if [ -z "$br" ] || [ "$br" = "auto" ]; then
+		br="$(sed -n "s/^DISTRIB_RELEASE=['\"]\?\([0-9]\+\.[0-9]\+\).*/\1/p" /etc/openwrt_release 2>/dev/null | head -n 1)"
+		[ -n "$br" ] || br="19.07"
+	fi
+	echo "$br"
+}
+
+get_base_url() {
+	local u
+	u="$(uci_get main.base_url 'http://huangdi98.x3322.net:880/sda1/tools/openwrt/update')"
+	echo "${u%/}"
+}
+
+json_val() {
+	local file="$1" key="$2"
+	[ -s "$file" ] || return 0
+	jsonfilter -i "$file" -e "@.${key}" 2>/dev/null | tr -d '\r'
+}
+
+http_fetch() {
+	local url="$1" out="$2" timeout="${3:-15}"
+	if command -v curl >/dev/null 2>&1; then
+		curl -fsSL --connect-timeout 10 --max-time "$timeout" -o "$out" "$url" 2>/dev/null
+	else
+		wget -q -T "$timeout" -O "$out" "$url" 2>/dev/null
+	fi
+}
+
+check_online() {
+	ip -4 route show default 2>/dev/null | grep -q . || return 1
+	return 0
+}
+
+board_matches() {
+	local local_raw local_slug r_board r_bname
+	local_raw="$(get_board_raw)"
+	local_slug="$(get_board_slug)"
+	r_board="$(json_val "$LATEST_JSON" board)"
+	r_bname="$(json_val "$LATEST_JSON" board_name)"
+	[ -n "$local_slug" ] || return 1
+	if [ "$r_board" = "$local_slug" ] || [ "$r_board" = "$local_raw" ] || [ "$r_bname" = "$local_raw" ] || [ "$r_bname" = "$local_slug" ]; then
+		return 0
+	fi
+	return 1
+}
+
+is_already_installed() {
+	local r_md5 r_sha r_ver l_md5 l_sha l_ver
+	r_md5="$(json_val "$LATEST_JSON" md5)"
+	r_sha="$(json_val "$LATEST_JSON" sha256)"
+	r_ver="$(json_val "$LATEST_JSON" version)"
+	l_md5="$(uci_get state.last_md5 '')"
+	l_sha="$(uci_get state.last_sha256 '')"
+	l_ver="$(uci_get state.last_version '')"
+	if [ -n "$r_sha" ] && [ -n "$l_sha" ] && [ "$r_sha" = "$l_sha" ]; then
+		return 0
+	fi
+	if [ -n "$r_md5" ] && [ -n "$l_md5" ] && [ "$r_md5" = "$l_md5" ]; then
+		return 0
+	fi
+	if [ -n "$r_ver" ] && [ -n "$l_ver" ] && [ "$r_ver" = "$l_ver" ]; then
+		return 0
+	fi
+	return 1
+}
+
+do_check() {
+	ensure_uci_sections
+	if ! check_online; then
+		log_msg "检查更新跳过：当前无默认外网路由（未联网）"
+		set_status "error" "当前未联网，跳过检查"
+		return 1
+	fi
+
+	local base branch board url cl_rel cl_url
+	base="$(get_base_url)"
+	branch="$(get_branch)"
+	board="$(get_board_slug)"
+	url="${base}/${branch}/${board}/latest.json"
+
+	set_status "checking" "正在检查 ${url} ..."
+	log_msg "开始检查更新: $url"
+
+	if ! http_fetch "$url" "${LATEST_JSON}.tmp" 15; then
+		rm -f "${LATEST_JSON}.tmp"
+		log_msg "检查更新失败：无法获取 $url"
+		set_status "error" "无法连接更新服务器或该机型尚无发布版本"
+		return 1
+	fi
+
+	local r_ver r_md5 r_sha
+	r_ver="$(json_val "${LATEST_JSON}.tmp" version)"
+	r_md5="$(json_val "${LATEST_JSON}.tmp" md5)"
+	r_sha="$(json_val "${LATEST_JSON}.tmp" sha256)"
+	if [ -z "$r_ver" ] || [ -z "$r_md5" ]; then
+		rm -f "${LATEST_JSON}.tmp"
+		log_msg "检查更新失败：latest.json 格式无效"
+		set_status "error" "latest.json 格式无效"
+		return 1
+	fi
+
+	mv -f "${LATEST_JSON}.tmp" "$LATEST_JSON"
+	uci set autoupgrade.state.last_check="$(date '+%Y-%m-%d %H:%M:%S')"
+	uci commit autoupgrade 2>/dev/null
+
+	# Fetch changelog (best-effort)
+	cl_rel="$(json_val "$LATEST_JSON" changelog)"
+	if [ -n "$cl_rel" ]; then
+		cl_url="${base}/${branch}/${board}/${cl_rel}"
+		http_fetch "$cl_url" "${CHANGELOG_TXT}.tmp" 15 && mv -f "${CHANGELOG_TXT}.tmp" "$CHANGELOG_TXT" || rm -f "${CHANGELOG_TXT}.tmp"
+	fi
+
+	if ! board_matches; then
+		log_msg "安全拒绝：云端机型与本机 $(get_board_raw) 不匹配！"
+		set_status "error" "云端固件机型与本机不匹配，已拒绝"
+		return 2
+	fi
+
+	if is_already_installed; then
+		log_msg "检查完成：云端版本 $r_ver 已是当前已安装版本，无需升级"
+		set_status "up_to_date" "当前已是最新版本 ($r_ver)"
+		return 0
+	fi
+
+	log_msg "发现新版本: $r_ver (MD5=$r_md5)"
+	set_status "update_available" "发现新版本 $r_ver"
+	return 0
+}
+
+do_download() {
+	ensure_uci_sections
+	if ! [ -s "$LATEST_JSON" ]; then
+		do_check || return 1
+	fi
+
+	if ! board_matches; then
+		log_msg "下载中止：机型不匹配"
+		set_status "error" "机型不匹配，已中止下载"
+		return 1
+	fi
+
+	local base branch board r_ver r_file r_url r_size r_md5 r_sha
+	base="$(get_base_url)"
+	branch="$(get_branch)"
+	board="$(get_board_slug)"
+	r_ver="$(json_val "$LATEST_JSON" version)"
+	r_file="$(json_val "$LATEST_JSON" file)"
+	r_url="$(json_val "$LATEST_JSON" url)"
+	r_size="$(json_val "$LATEST_JSON" size)"
+	r_md5="$(json_val "$LATEST_JSON" md5)"
+	r_sha="$(json_val "$LATEST_JSON" sha256)"
+	[ -n "$r_url" ] || r_url="${base}/${branch}/${board}/${r_file}"
+	[ -n "$r_size" ] || r_size=0
+
+	# Check if already downloaded & verified for this exact MD5
+	if [ -f "$IMG_FILE" ] && [ -f "$READY_FILE" ]; then
+		local cur_md5
+		cur_md5="$(sed -n 's/^MD5=//p' "$READY_FILE" 2>/dev/null)"
+		if [ "$cur_md5" = "$r_md5" ]; then
+			local actual_md5
+			actual_md5="$(md5sum "$IMG_FILE" 2>/dev/null | awk '{print $1}')"
+			if [ "$actual_md5" = "$r_md5" ]; then
+				log_msg "固件 $r_ver 已存在于 /tmp 且 MD5 校验有效，跳过重复下载"
+				set_status "ready" "已下载并校验通过 ($r_ver)" "$r_size" "$r_size"
+				return 0
+			fi
+		fi
+	fi
+
+	# Check /tmp free space (need firmware size + 20MB buffer)
+	local avail_kb need_kb
+	avail_kb="$(df -k /tmp 2>/dev/null | awk 'NR==2 {print $4}')"
+	need_kb=$(( (r_size / 1024) + 20480 ))
+	if [ -z "$avail_kb" ] || [ "$avail_kb" -lt "$need_kb" ]; then
+		log_msg "下载中止：/tmp 剩余空间不足（可用 ${avail_kb:-0}KB，需至少 ${need_kb}KB）"
+		set_status "error" "/tmp 可用空间不足，无法安全下载"
+		return 1
+	fi
+
+	rm -f "$IMG_PART" "$READY_FILE"
+	log_msg "开始下载固件 $r_ver -> $IMG_PART ($r_url)"
+	set_status "downloading" "正在下载 $r_ver 到 /tmp ..." 0 "$r_size"
+
+	# Download in foreground with background progress updater
+	(
+		while [ -f "$IMG_PART" ] || [ -d "$LOCK_DIR" ]; do
+			if [ -f "$IMG_PART" ]; then
+				cur="$(wc -c < "$IMG_PART" 2>/dev/null || echo 0)"
+				set_status "downloading" "正在下载 $r_ver 到 /tmp ..." "$cur" "$r_size"
+			fi
+			sleep 1
+		done
+	) &
+	local mon_pid=$!
+
+	local dl_ok=0
+	if command -v curl >/dev/null 2>&1; then
+		curl -fsSL --connect-timeout 15 --max-time 600 -o "$IMG_PART" "$r_url" 2>/dev/null && dl_ok=1
+	else
+		wget -q -T 600 -O "$IMG_PART" "$r_url" 2>/dev/null && dl_ok=1
+	fi
+
+	kill "$mon_pid" 2>/dev/null || true
+	wait "$mon_pid" 2>/dev/null || true
+
+	if [ "$dl_ok" -ne 1 ] || [ ! -s "$IMG_PART" ]; then
+		rm -f "$IMG_PART"
+		log_msg "固件下载失败：$r_url"
+		set_status "error" "固件下载失败，请检查网络连接"
+		return 1
+	fi
+
+	local got_size
+	got_size="$(wc -c < "$IMG_PART" 2>/dev/null || echo 0)"
+	set_status "verifying" "下载完成，正在校验 MD5 / SHA256 与固件完整性..." "$got_size" "$r_size"
+
+	# 1. File size check
+	if [ "$r_size" -gt 0 ] && [ "$got_size" -ne "$r_size" ]; then
+		rm -f "$IMG_PART"
+		log_msg "校验失败：文件大小不符（本地=${got_size}，期望=${r_size}）"
+		set_status "error" "校验失败：文件大小不符，已删除损坏文件"
+		return 1
+	fi
+
+	# 2. MD5 check
+	local actual_md5
+	actual_md5="$(md5sum "$IMG_PART" 2>/dev/null | awk '{print $1}')"
+	if [ -z "$actual_md5" ] || [ "$actual_md5" != "$r_md5" ]; then
+		rm -f "$IMG_PART"
+		log_msg "MD5 校验失败！本地=${actual_md5}，云端=${r_md5}"
+		set_status "error" "MD5 校验不通过，已删除临时文件"
+		return 1
+	fi
+	log_msg "MD5 校验通过: $actual_md5"
+
+	# 3. SHA256 check (if sha256sum available and manifest has sha256)
+	if [ -n "$r_sha" ] && command -v sha256sum >/dev/null 2>&1; then
+		local actual_sha
+		actual_sha="$(sha256sum "$IMG_PART" 2>/dev/null | awk '{print $1}')"
+		if [ "$actual_sha" != "$r_sha" ]; then
+			rm -f "$IMG_PART"
+			log_msg "SHA256 校验失败！本地=${actual_sha}，云端=${r_sha}"
+			set_status "error" "SHA256 校验不通过，已删除临时文件"
+			return 1
+		fi
+		log_msg "SHA256 校验通过: $actual_sha"
+	fi
+
+	# 4. OpenWrt sysupgrade -T hardware & metadata validation
+	if ! /sbin/sysupgrade -T "$IMG_PART" >/tmp/fw_sysupgrade_test.log 2>&1; then
+		local terr
+		terr="$(cat /tmp/fw_sysupgrade_test.log 2>/dev/null | tr '\n' ' ')"
+		rm -f "$IMG_PART" /tmp/fw_sysupgrade_test.log
+		log_msg "sysupgrade -T 固件验证失败：$terr"
+		set_status "error" "固件硬件兼容性验证失败，已拒绝刷写"
+		return 1
+	fi
+	rm -f /tmp/fw_sysupgrade_test.log
+	log_msg "sysupgrade -T 固件合法性验证通过"
+
+	mv -f "$IMG_PART" "$IMG_FILE"
+	cat > "$READY_FILE" <<-REOF
+		VERSION=$r_ver
+		MD5=$r_md5
+		SHA256=$r_sha
+		SIZE=$got_size
+		FILE=$r_file
+		BOARD=$board
+		VERIFIED_AT=$(date '+%Y-%m-%d %H:%M:%S')
+	REOF
+	set_status "ready" "固件 $r_ver 已下载至 /tmp，MD5 + SHA256 + sysupgrade 校验全部通过" "$got_size" "$got_size"
+	log_msg "固件已就绪，等待刷写：$IMG_FILE ($r_ver)"
+	return 0
+}
+
+do_flash() {
+	ensure_uci_sections
+	if [ ! -f "$IMG_FILE" ] || [ ! -f "$READY_FILE" ]; then
+		log_msg "刷写中止：/tmp 中没有已校验就绪的固件"
+		set_status "error" "/tmp 中没有已校验就绪的固件，请先下载校验"
+		return 1
+	fi
+
+	local r_ver r_md5 r_sha r_board local_slug
+	r_ver="$(sed -n 's/^VERSION=//p' "$READY_FILE" 2>/dev/null)"
+	r_md5="$(sed -n 's/^MD5=//p' "$READY_FILE" 2>/dev/null)"
+	r_sha="$(sed -n 's/^SHA256=//p' "$READY_FILE" 2>/dev/null)"
+	r_board="$(sed -n 's/^BOARD=//p' "$READY_FILE" 2>/dev/null)"
+	local_slug="$(get_board_slug)"
+
+	if [ "$r_board" != "$local_slug" ]; then
+		log_msg "刷写中止：缓存固件机型 ($r_board) 与本机 ($local_slug) 不符"
+		set_status "error" "机型不符，拒绝刷写"
+		return 1
+	fi
+
+	# Re-verify MD5 right before flashing
+	local actual_md5
+	actual_md5="$(md5sum "$IMG_FILE" 2>/dev/null | awk '{print $1}')"
+	if [ -z "$actual_md5" ] || [ "$actual_md5" != "$r_md5" ]; then
+		rm -f "$IMG_FILE" "$READY_FILE"
+		log_msg "刷前二次 MD5 校验失败！已中止刷写"
+		set_status "error" "刷前 MD5 校验失败，已中止"
+		return 1
+	fi
+
+	# Re-verify sysupgrade -T right before flashing
+	if ! /sbin/sysupgrade -T "$IMG_FILE" >/dev/null 2>&1; then
+		rm -f "$IMG_FILE" "$READY_FILE"
+		log_msg "刷前 sysupgrade -T 验证失败！已中止刷写"
+		set_status "error" "刷前固件验证失败，已中止"
+		return 1
+	fi
+
+	# Persist installed version/hash BEFORE sysupgrade so router will never re-flash same version after reboot
+	uci set autoupgrade.state.last_version="$r_ver"
+	uci set autoupgrade.state.last_md5="$r_md5"
+	uci set autoupgrade.state.last_sha256="$r_sha"
+	uci commit autoupgrade 2>/dev/null
+	sync
+
+	local keep_cfg keep_opt
+	keep_cfg="$(uci_get main.keep_config 1)"
+	if [ "$keep_cfg" = "0" ]; then
+		keep_opt="-n"
+		log_msg "即将执行自动刷写升级（不保留配置）：$r_ver (MD5=$r_md5)"
+	else
+		keep_opt=""
+		log_msg "即将执行自动刷写升级（保留当前配置）：$r_ver (MD5=$r_md5)"
+	fi
+	set_status "flashing" "正在刷写固件 $r_ver，路由器即将重启，请勿断电！"
+
+	# Detach sysupgrade cleanly so HTTP/cron caller can return
+	( sleep 2; /sbin/sysupgrade $keep_opt "$IMG_FILE" ) >/dev/null 2>&1 &
+	return 0
+}
+
+do_sync_cron() {
+	ensure_uci_sections
+	mkdir -p /etc/crontabs 2>/dev/null
+	touch "$CRON_FILE"
+
+	# Remove old entries
+	grep -v "$CRON_TAG" "$CRON_FILE" > "${CRON_FILE}.tmp" 2>/dev/null || true
+
+	local mode interval wday ch cm fmode fh fm
+	mode="$(uci_get main.mode disabled)"
+	interval="$(uci_get main.check_interval daily)"
+	wday="$(uci_get main.check_weekday 0)"
+	ch="$(uci_get main.check_hour 3)"
+	cm="$(uci_get main.check_minute 0)"
+	fmode="$(uci_get main.flash_mode scheduled)"
+	fh="$(uci_get main.flash_hour 4)"
+	fm="$(uci_get main.flash_minute 30)"
+
+	if [ "$mode" = "download_only" ] || [ "$mode" = "auto" ]; then
+		local expr
+		case "$interval" in
+			every6h)  expr="$cm */6 * * *" ;;
+			every12h) expr="$cm */12 * * *" ;;
+			weekly)   expr="$cm $ch * * $wday" ;;
+			*)        expr="$cm $ch * * *" ;;
+		esac
+		echo "$expr /usr/sbin/fw-autoupgrade cron_check >/dev/null 2>&1 $CRON_TAG" >> "${CRON_FILE}.tmp"
+	fi
+
+	if [ "$mode" = "auto" ] && [ "$fmode" = "scheduled" ]; then
+		echo "$fm $fh * * * /usr/sbin/fw-autoupgrade cron_flash >/dev/null 2>&1 $CRON_TAG" >> "${CRON_FILE}.tmp"
+	fi
+
+	mv -f "${CRON_FILE}.tmp" "$CRON_FILE"
+	if [ -x /etc/init.d/cron ]; then
+		/etc/init.d/cron enable >/dev/null 2>&1 || true
+		/etc/init.d/cron restart >/dev/null 2>&1 || true
+	fi
+	log_msg "定时任务已同步 (mode=$mode, interval=$interval ${ch}:${cm}, flash=$fmode ${fh}:${fm})"
+}
+
+do_clean() {
+	rm -f "$IMG_FILE" "$IMG_PART" "$READY_FILE" "$STATUS_FILE"
+	log_msg "已清理 /tmp 固件缓存"
+}
+
+do_mark_current() {
+	ensure_uci_sections
+	if [ ! -s "$LATEST_JSON" ]; then
+		do_check || return 1
+	fi
+	local r_ver r_md5 r_sha
+	r_ver="$(json_val "$LATEST_JSON" version)"
+	r_md5="$(json_val "$LATEST_JSON" md5)"
+	r_sha="$(json_val "$LATEST_JSON" sha256)"
+	[ -n "$r_md5" ] || return 1
+	uci set autoupgrade.state.last_version="$r_ver"
+	uci set autoupgrade.state.last_md5="$r_md5"
+	uci set autoupgrade.state.last_sha256="$r_sha"
+	uci commit autoupgrade 2>/dev/null
+	rm -f "$IMG_FILE" "$IMG_PART" "$READY_FILE"
+	log_msg "已将当前系统标记为云端版本 $r_ver (MD5=$r_md5)，不再重复推送此版本"
+	set_status "up_to_date" "已标记当前系统为最新版本 ($r_ver)"
+}
+
+do_cron_check() {
+	ensure_uci_sections
+	local mode fmode
+	mode="$(uci_get main.mode disabled)"
+	fmode="$(uci_get main.flash_mode scheduled)"
+	[ "$mode" = "download_only" ] || [ "$mode" = "auto" ] || exit 0
+
+	do_check || exit 0
+	if is_already_installed; then
+		exit 0
+	fi
+	do_download || exit 1
+	if [ "$mode" = "auto" ] && [ "$fmode" = "immediate" ]; then
+		do_flash
+	fi
+}
+
+do_cron_flash() {
+	ensure_uci_sections
+	local mode fmode
+	mode="$(uci_get main.mode disabled)"
+	fmode="$(uci_get main.flash_mode scheduled)"
+	[ "$mode" = "auto" ] && [ "$fmode" = "scheduled" ] || exit 0
+	[ -f "$IMG_FILE" ] && [ -f "$READY_FILE" ] || exit 0
+
+	local r_md5 l_md5
+	r_md5="$(sed -n 's/^MD5=//p' "$READY_FILE" 2>/dev/null)"
+	l_md5="$(uci_get state.last_md5 '')"
+	if [ -n "$r_md5" ] && [ "$r_md5" = "$l_md5" ]; then
+		rm -f "$IMG_FILE" "$READY_FILE"
+		exit 0
+	fi
+	do_flash
+}
+
+case "$1" in
+	check)
+		acquire_lock || { echo "busy"; exit 0; }
+		do_check
+		;;
+	download)
+		acquire_lock || { echo "busy"; exit 0; }
+		do_download
+		;;
+	flash)
+		acquire_lock || { echo "busy"; exit 0; }
+		do_flash
+		;;
+	sync_cron)
+		do_sync_cron
+		;;
+	clean)
+		acquire_lock || { echo "busy"; exit 0; }
+		do_clean
+		;;
+	mark_current)
+		acquire_lock || { echo "busy"; exit 0; }
+		do_mark_current
+		;;
+	cron_check)
+		acquire_lock || exit 0
+		do_cron_check
+		;;
+	cron_flash)
+		acquire_lock || exit 0
+		do_cron_flash
+		;;
+	*)
+		echo "Usage: $0 {check|download|flash|sync_cron|clean|mark_current|cron_check|cron_flash}"
+		exit 1
+		;;
+esac

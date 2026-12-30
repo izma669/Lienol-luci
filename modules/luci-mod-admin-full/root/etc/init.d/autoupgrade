@@ -1,0 +1,11 @@
+#!/bin/sh /etc/rc.common
+
+START=98
+
+start() {
+	[ -x /usr/sbin/fw-autoupgrade ] && /usr/sbin/fw-autoupgrade sync_cron >/dev/null 2>&1
+}
+
+reload() {
+	start
+}

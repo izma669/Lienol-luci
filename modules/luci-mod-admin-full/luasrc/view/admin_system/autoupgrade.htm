@@ -1,0 +1,458 @@
+<%+header%>
+
+<style type="text/css">
+.au-wrap { font-size: 13px; line-height: 1.6; }
+.au-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+	gap: 12px;
+	margin: 10px 0 14px 0;
+}
+.au-card {
+	background: #f8fbfe;
+	border: 1px solid #d9e4f0;
+	border-radius: 4px;
+	padding: 12px 14px;
+}
+.au-card h4 {
+	margin: 0 0 8px 0;
+	padding-bottom: 6px;
+	border-bottom: 1px solid #e2eaf2;
+	font-size: 14px;
+	font-weight: 600;
+	color: #1f2937;
+}
+.au-kv { margin: 4px 0; word-break: break-all; }
+.au-kv .k { display: inline-block; min-width: 92px; color: #555; }
+.au-badge {
+	display: inline-block;
+	padding: 2px 8px;
+	border-radius: 3px;
+	font-size: 12px;
+	font-weight: 600;
+}
+.au-b-green { background: #e6f6ec; color: #1a7f37; border: 1px solid #b7e4c7; }
+.au-b-blue  { background: #e7f1ff; color: #0b5ed7; border: 1px solid #b6d4fe; }
+.au-b-yellow{ background: #fff3cd; color: #856404; border: 1px solid #ffeeba; }
+.au-b-red   { background: #fdecec; color: #c92a2a; border: 1px solid #f5c2c7; }
+.au-b-gray  { background: #f1f3f5; color: #495057; border: 1px solid #dee2e6; }
+.au-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+	margin: 10px 0 14px 0;
+}
+.au-prog-wrap {
+	margin: 8px 0 0 0;
+	display: none;
+}
+.au-prog-bg {
+	width: 100%;
+	max-width: 460px;
+	height: 12px;
+	background: #e9ecef;
+	border-radius: 6px;
+	overflow: hidden;
+	display: inline-block;
+	vertical-align: middle;
+}
+.au-prog-fill {
+	height: 100%;
+	width: 0%;
+	background: #0d6efd;
+	transition: width 0.3s;
+}
+.au-pre {
+	background: #1e242b;
+	color: #dbe4ee;
+	padding: 10px 12px;
+	border-radius: 4px;
+	font-family: Consolas, Monaco, monospace;
+	font-size: 12px;
+	max-height: 220px;
+	overflow: auto;
+	white-space: pre-wrap;
+	word-break: break-word;
+	margin: 6px 0 0 0;
+}
+.au-tip {
+	padding: 8px 12px;
+	background: #fffbeb;
+	border: 1px solid #fde68a;
+	border-radius: 4px;
+	color: #78350f;
+	margin: 8px 0 12px 0;
+}
+.au-time-sel {
+	width: auto !important;
+	min-width: 68px !important;
+	display: inline-block !important;
+}
+</style>
+
+<h2 name="content"><%:Flash operations%></h2>
+
+<ul class="cbi-tabmenu">
+	<li class="cbi-tab-disabled"><a href="<%=url('admin/system/flashops')%>"><%:Actions%></a></li>
+	<li class="cbi-tab-disabled"><a href="<%=url('admin/system/flashops/backupfiles')%>"><%:Configuration%></a></li>
+	<li class="cbi-tab"><a href="#"><%:自动升级%></a></li>
+</ul>
+
+<div class="au-wrap">
+
+	<fieldset class="cbi-section">
+		<legend><%:在线固件状态与操作%></legend>
+		<div class="au-grid">
+			<div class="au-card">
+				<h4><%:本机信息%></h4>
+				<div class="au-kv"><span class="k">设备型号：</span><strong id="au_model">-</strong></div>
+				<div class="au-kv"><span class="k">机型标识：</span><code id="au_board">-</code> / 分支 <code id="au_branch">-</code></div>
+				<div class="au-kv"><span class="k">内核构建：</span><span id="au_kernel">-</span></div>
+				<div class="au-kv"><span class="k">已记录版本：</span><span id="au_installed">-</span></div>
+				<div class="au-kv"><span class="k">/tmp 空间：</span><span id="au_tmp">-</span></div>
+				<div class="au-kv"><span class="k">定时任务：</span><span id="au_cron">-</span></div>
+			</div>
+			<div class="au-card">
+				<h4><%:云端最新版本与校验状态%></h4>
+				<div class="au-kv"><span class="k">当前状态：</span><span id="au_state_badge"><span class="au-badge au-b-gray">读取中...</span></span></div>
+				<div class="au-kv"><span class="k">云端版本：</span><strong id="au_remote_ver">-</strong> <span id="au_remote_date" style="color:#666;"></span></div>
+				<div class="au-kv"><span class="k">固件大小：</span><span id="au_remote_size">-</span></div>
+				<div class="au-kv"><span class="k">云端 MD5：</span><code id="au_remote_md5">-</code></div>
+				<div class="au-kv"><span class="k">本地 /tmp：</span><span id="au_ready_info">未缓存</span></div>
+				<div class="au-kv"><span class="k">上次检查：</span><span id="au_last_check">-</span></div>
+				<div id="au_prog_wrap" class="au-prog-wrap">
+					<div class="au-prog-bg"><div id="au_prog_fill" class="au-prog-fill"></div></div>
+					<span id="au_prog_txt" style="margin-left:8px;font-weight:600;color:#0b5ed7;">0%</span>
+				</div>
+			</div>
+		</div>
+
+		<div class="au-actions">
+			<input type="button" class="cbi-button cbi-button-apply" id="btn_au_check" value="立即检查更新" onclick="auDoAction('check')" />
+			<input type="button" class="cbi-button cbi-button-action" id="btn_au_dl" value="下载并校验到 /tmp" onclick="auDoAction('download')" />
+			<input type="button" class="cbi-button cbi-button-reset" id="btn_au_flash" value="立即刷写升级" onclick="auConfirmFlash()" disabled="disabled" />
+			<input type="button" class="cbi-button" id="btn_au_mark" value="标记云端为当前已装版本" onclick="auDoAction('mark_current')" title="若本机已手动刷入云端同一版本，点此记录 MD5 防止自动升级重复刷写" />
+			<input type="button" class="cbi-button" id="btn_au_clean" value="清理 /tmp 缓存" onclick="auDoAction('clean')" />
+			<span id="au_op_msg" style="color:#0b5ed7;font-weight:600;"></span>
+		</div>
+
+		<div id="au_cl_box" style="display:none;margin-top:8px;">
+			<strong><%:云端更新日志 (changelog.txt)%>：</strong>
+			<pre id="au_changelog" class="au-pre"></pre>
+		</div>
+	</fieldset>
+
+	<fieldset class="cbi-section">
+		<legend><%:自动升级策略配置%></legend>
+		<div class="au-tip">
+			<strong>安全机制说明：</strong>自动升级在联网时检查机型完全匹配的 <code>latest.json</code>；下载至 <code>/tmp</code> 前先检查剩余空间（需固件大小 + 20MB 余量），下载后依次进行 <strong>文件大小 + MD5 + SHA256 + sysupgrade -T</strong> 四重校验，全部通过才会按计划时间刷写；刷写前自动记录版本 MD5，重启后不会陷入重复刷机循环。
+		</div>
+
+		<div class="cbi-section-node">
+			<div class="cbi-value">
+				<label class="cbi-value-title" for="au_mode"><%:升级模式%></label>
+				<div class="cbi-value-field">
+					<select class="cbi-input-select" id="au_mode" onchange="auToggleFields()">
+						<option value="disabled">关闭自动升级（仅手动检查 / 下载 / 刷写）</option>
+						<option value="download_only">半自动升级（定时检查并下载校验到 /tmp，等待手动点击刷写）</option>
+						<option value="auto">全自动升级（定时检查 → 下载到 /tmp → 校验 MD5/SHA256 → 按刷写时间自动刷机）</option>
+					</select>
+				</div>
+			</div>
+
+			<div class="cbi-value">
+				<label class="cbi-value-title" for="au_base_url"><%:更新库基础地址%></label>
+				<div class="cbi-value-field">
+					<input type="text" class="cbi-input-text" id="au_base_url" style="width:420px;max-width:100%;" />
+					<div class="cbi-value-description">实际请求路径为：<code>基础地址/&lt;分支&gt;/&lt;机型&gt;/latest.json</code></div>
+				</div>
+			</div>
+
+			<div class="cbi-value">
+				<label class="cbi-value-title" for="au_branch"><%:固件分支目录%></label>
+				<div class="cbi-value-field">
+					<input type="text" class="cbi-input-text" id="au_branch" style="width:140px;" />
+					<div class="cbi-value-description">填 <code>auto</code> 自动识别（如 19.07 / 21.02），也可手动指定目录名。</div>
+				</div>
+			</div>
+
+			<div class="cbi-value" id="row_check_sched">
+				<label class="cbi-value-title"><%:定期检查时间%></label>
+				<div class="cbi-value-field">
+					<select class="cbi-input-select au-time-sel" id="au_check_interval" onchange="auToggleFields()">
+						<option value="daily">每天一次</option>
+						<option value="weekly">每周一次</option>
+						<option value="every12h">每 12 小时</option>
+						<option value="every6h">每 6 小时</option>
+					</select>
+					<select class="cbi-input-select au-time-sel" id="au_check_weekday" style="display:none;">
+						<option value="0">周日</option>
+						<option value="1">周一</option>
+						<option value="2">周二</option>
+						<option value="3">周三</option>
+						<option value="4">周四</option>
+						<option value="5">周五</option>
+						<option value="6">周六</option>
+					</select>
+					<span id="wrap_check_hour">
+						&nbsp;时间：
+						<select class="cbi-input-select au-time-sel" id="au_check_hour"></select> :
+					</span>
+					<select class="cbi-input-select au-time-sel" id="au_check_minute"></select>
+					<div class="cbi-value-description">联网状态下按此周期检查新版本；发现新版本后自动下载到 <code>/tmp</code> 并完成 MD5/SHA256/固件完整性校验。</div>
+				</div>
+			</div>
+
+			<div class="cbi-value" id="row_flash_sched">
+				<label class="cbi-value-title"><%:全自动刷写时间%></label>
+				<div class="cbi-value-field">
+					<select class="cbi-input-select au-time-sel" id="au_flash_mode" onchange="auToggleFields()">
+						<option value="scheduled">按指定时间刷写（推荐，如凌晨无人用网时段）</option>
+						<option value="immediate">下载并校验通过后立即刷写</option>
+					</select>
+					<span id="wrap_flash_time">
+						&nbsp;刷写时刻：
+						<select class="cbi-input-select au-time-sel" id="au_flash_hour"></select> :
+						<select class="cbi-input-select au-time-sel" id="au_flash_minute"></select>
+					</span>
+					<div class="cbi-value-description">仅在「全自动升级」模式下生效。建议刷写时间晚于检查时间（例如 03:00 检查下载，04:30 刷写重启）。</div>
+				</div>
+			</div>
+
+			<div class="cbi-value">
+				<label class="cbi-value-title" for="au_keep_config"><%:升级时保留配置%></label>
+				<div class="cbi-value-field">
+					<input type="checkbox" id="au_keep_config" checked="checked" />
+					<label for="au_keep_config" style="margin-left:4px;">保留当前路由器配置（等同 <code>sysupgrade</code> 默认保留配置；取消勾选将重置为出厂设置）</label>
+				</div>
+			</div>
+
+			<div class="cbi-value">
+				<label class="cbi-value-title"></label>
+				<div class="cbi-value-field">
+					<input type="button" class="cbi-button cbi-button-save" value="保存并应用" onclick="auSaveConfig()" />
+					<span id="au_save_msg" style="margin-left:10px;font-weight:600;"></span>
+				</div>
+			</div>
+		</div>
+	</fieldset>
+
+	<fieldset class="cbi-section">
+		<legend><%:自动升级运行日志%></legend>
+		<pre id="au_log" class="au-pre">暂无日志</pre>
+	</fieldset>
+
+</div>
+
+<script type="text/javascript">//<![CDATA[
+var auStatusUrl = '<%=url("admin/system/flashops/autoupgrade_status")%>';
+var auActionUrl = '<%=url("admin/system/flashops/autoupgrade_action")%>';
+var auToken = '<%=token%>';
+var auInited = false;
+var auReadyVer = '';
+var auReadyMd5 = '';
+
+function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+function fillTimeSelects() {
+	var hrs = [document.getElementById('au_check_hour'), document.getElementById('au_flash_hour')];
+	var mins = [document.getElementById('au_check_minute'), document.getElementById('au_flash_minute')];
+	for (var i = 0; i < hrs.length; i++) {
+		hrs[i].innerHTML = '';
+		for (var h = 0; h < 24; h++) {
+			var opt = document.createElement('option');
+			opt.value = String(h);
+			opt.textContent = pad2(h) + '时';
+			hrs[i].appendChild(opt);
+		}
+	}
+	for (var j = 0; j < mins.length; j++) {
+		mins[j].innerHTML = '';
+		for (var m = 0; m < 60; m += 5) {
+			var opt2 = document.createElement('option');
+			opt2.value = String(m);
+			opt2.textContent = pad2(m) + '分';
+			mins[j].appendChild(opt2);
+		}
+	}
+}
+
+function auToggleFields() {
+	var mode = document.getElementById('au_mode').value;
+	var iv = document.getElementById('au_check_interval').value;
+	var fm = document.getElementById('au_flash_mode').value;
+	document.getElementById('row_check_sched').style.display = (mode === 'disabled') ? 'none' : '';
+	document.getElementById('row_flash_sched').style.display = (mode === 'auto') ? '' : 'none';
+	document.getElementById('au_check_weekday').style.display = (iv === 'weekly') ? 'inline-block' : 'none';
+	document.getElementById('wrap_check_hour').style.display = (iv === 'daily' || iv === 'weekly') ? 'inline' : 'none';
+	document.getElementById('wrap_flash_time').style.display = (fm === 'scheduled') ? 'inline' : 'none';
+}
+
+function fmtMB(bytes) {
+	bytes = Number(bytes) || 0;
+	if (bytes <= 0) return '-';
+	return (bytes / 1048576).toFixed(2) + ' MB';
+}
+
+function renderStatus(d) {
+	if (!d) return;
+	document.getElementById('au_model').textContent = d.model || '-';
+	document.getElementById('au_board').textContent = d.board || '-';
+	document.getElementById('au_branch').textContent = d.branch || '-';
+	document.getElementById('au_kernel').textContent = d.kernel_build || '-';
+
+	var instTxt = d.last_version
+		? (d.last_version + ' (MD5: ' + (d.last_md5 || '').slice(0, 10) + '...)')
+		: '尚未通过在线升级记录（首次使用若已是最新版可点「标记云端为当前已装版本」）';
+	document.getElementById('au_installed').textContent = instTxt;
+
+	document.getElementById('au_tmp').innerHTML = '可用 <strong>' + fmtMB(d.tmp_avail_kb * 1024) + '</strong> / 总计 ' + fmtMB(d.tmp_total_kb * 1024);
+	document.getElementById('au_cron').innerHTML = d.cron_active
+		? '<span class="au-badge au-b-green">已启用</span> <code>' + d.cron_summary + '</code>'
+		: '<span class="au-badge au-b-gray">未启用定时任务</span>';
+
+	var st = d.run_state || '';
+	var msg = d.run_msg || '';
+	var badgeHtml = '<span class="au-badge au-b-gray">空闲</span>';
+	if (st === 'checking') badgeHtml = '<span class="au-badge au-b-blue">正在检查更新...</span>';
+	else if (st === 'downloading') badgeHtml = '<span class="au-badge au-b-blue">正在下载固件到 /tmp ...</span>';
+	else if (st === 'verifying') badgeHtml = '<span class="au-badge au-b-blue">正在校验 MD5 / SHA256 ...</span>';
+	else if (st === 'flashing') badgeHtml = '<span class="au-badge au-b-red">正在刷写固件，请勿断电！</span>';
+	else if (st === 'ready') badgeHtml = '<span class="au-badge au-b-green">已下载并校验通过（待刷写）</span>';
+	else if (st === 'up_to_date') badgeHtml = '<span class="au-badge au-b-green">已是最新版本</span>';
+	else if (st === 'update_available') badgeHtml = '<span class="au-badge au-b-yellow">发现新版本可升级</span>';
+	else if (st === 'error') badgeHtml = '<span class="au-badge au-b-red">异常</span>';
+	if (msg) badgeHtml += ' <span style="color:#444;margin-left:4px;">' + msg + '</span>';
+	document.getElementById('au_state_badge').innerHTML = badgeHtml;
+
+	document.getElementById('au_remote_ver').textContent = (d.remote && d.remote.version) ? d.remote.version : '尚未检查';
+	document.getElementById('au_remote_date').textContent = (d.remote && d.remote.date) ? ('(' + d.remote.date + ')') : '';
+	document.getElementById('au_remote_size').textContent = (d.remote && d.remote.size) ? fmtMB(d.remote.size) : '-';
+	document.getElementById('au_remote_md5').textContent = (d.remote && d.remote.md5) ? d.remote.md5 : '-';
+	document.getElementById('au_last_check').textContent = d.last_check || '从未检查';
+
+	var pw = document.getElementById('au_prog_wrap');
+	if ((st === 'downloading' || st === 'verifying') && d.dl_tot > 0) {
+		var pct = Math.min(100, Math.round((d.dl_cur * 100) / d.dl_tot));
+		pw.style.display = 'block';
+		document.getElementById('au_prog_fill').style.width = pct + '%';
+		document.getElementById('au_prog_txt').textContent = pct + '% (' + fmtMB(d.dl_cur) + ' / ' + fmtMB(d.dl_tot) + ')';
+	} else {
+		pw.style.display = 'none';
+	}
+
+	var flashBtn = document.getElementById('btn_au_flash');
+	if (d.ready && d.ready.version) {
+		auReadyVer = d.ready.version;
+		auReadyMd5 = d.ready.md5 || '';
+		document.getElementById('au_ready_info').innerHTML = '<span class="au-badge au-b-green">校验通过</span> '
+			+ d.ready.version + ' (' + fmtMB(d.ready.size) + ', ' + (d.ready.verified_at || '') + ')';
+		flashBtn.disabled = false;
+	} else {
+		auReadyVer = '';
+		auReadyMd5 = '';
+		document.getElementById('au_ready_info').textContent = '未缓存';
+		flashBtn.disabled = true;
+	}
+
+	var clBox = document.getElementById('au_cl_box');
+	if (d.changelog && d.changelog.length > 0) {
+		clBox.style.display = 'block';
+		document.getElementById('au_changelog').textContent = d.changelog;
+	} else {
+		clBox.style.display = 'none';
+	}
+
+	document.getElementById('au_log').textContent = (d.log && d.log.length > 0) ? d.log : '暂无日志';
+
+	if (!auInited && d.cfg) {
+		auInited = true;
+		document.getElementById('au_mode').value = d.cfg.mode || 'disabled';
+		document.getElementById('au_base_url').value = d.cfg.base_url || 'http://huangdi98.x3322.net:880/sda1/tools/openwrt/update';
+		document.getElementById('au_branch').value = d.cfg.branch || 'auto';
+		document.getElementById('au_check_interval').value = d.cfg.check_interval || 'daily';
+		document.getElementById('au_check_weekday').value = String(d.cfg.check_weekday || '0');
+		document.getElementById('au_check_hour').value = String(d.cfg.check_hour || '3');
+		document.getElementById('au_check_minute').value = String(Math.floor((Number(d.cfg.check_minute) || 0) / 5) * 5);
+		document.getElementById('au_flash_mode').value = d.cfg.flash_mode || 'scheduled';
+		document.getElementById('au_flash_hour').value = String(d.cfg.flash_hour || '4');
+		document.getElementById('au_flash_minute').value = String(Math.floor((Number(d.cfg.flash_minute) || 30) / 5) * 5);
+		document.getElementById('au_keep_config').checked = (d.cfg.keep_config !== '0');
+		auToggleFields();
+	}
+}
+
+function auPoll() {
+	var x = new XMLHttpRequest();
+	x.open('GET', auStatusUrl + '?_=' + Date.now(), true);
+	x.onreadystatechange = function() {
+		if (x.readyState === 4 && x.status === 200) {
+			try { renderStatus(JSON.parse(x.responseText)); } catch(e) {}
+		}
+	};
+	x.send(null);
+}
+
+function auPost(params, cb) {
+	var x = new XMLHttpRequest();
+	x.open('POST', auActionUrl, true);
+	x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+	x.onreadystatechange = function() {
+		if (x.readyState !== 4) return;
+		var r = null;
+		try { r = JSON.parse(x.responseText); } catch(e) {}
+		if (cb) cb(x.status === 200 && r && r.ok, r);
+	};
+	x.send('token=' + encodeURIComponent(auToken) + '&' + params);
+}
+
+function auDoAction(act) {
+	var msg = document.getElementById('au_op_msg');
+	msg.textContent = '已提交任务，正在执行...';
+	auPost('act=' + encodeURIComponent(act), function(ok, r) {
+		msg.textContent = ok ? (r.msg || '操作已启动') : ((r && r.error) || '操作失败');
+		setTimeout(auPoll, 500);
+	});
+}
+
+function auConfirmFlash() {
+	if (!auReadyVer) return;
+	var keep = document.getElementById('au_keep_config').checked;
+	var tip = '确认立即刷写已校验通过的固件 ' + auReadyVer + '？\n'
+		+ 'MD5: ' + auReadyMd5 + '\n'
+		+ '配置策略: ' + (keep ? '保留当前配置' : '不保留配置（恢复出厂）') + '\n\n'
+		+ '刷写期间路由器将自动重启，请切勿断电！';
+	if (!window.confirm(tip)) return;
+	auDoAction('flash');
+}
+
+function auSaveConfig() {
+	var sm = document.getElementById('au_save_msg');
+	sm.style.color = '#0b5ed7';
+	sm.textContent = '正在保存并同步定时任务...';
+	var q = 'act=save'
+		+ '&mode=' + encodeURIComponent(document.getElementById('au_mode').value)
+		+ '&base_url=' + encodeURIComponent(document.getElementById('au_base_url').value.trim())
+		+ '&branch=' + encodeURIComponent(document.getElementById('au_branch').value.trim() || 'auto')
+		+ '&check_interval=' + encodeURIComponent(document.getElementById('au_check_interval').value)
+		+ '&check_weekday=' + encodeURIComponent(document.getElementById('au_check_weekday').value)
+		+ '&check_hour=' + encodeURIComponent(document.getElementById('au_check_hour').value)
+		+ '&check_minute=' + encodeURIComponent(document.getElementById('au_check_minute').value)
+		+ '&flash_mode=' + encodeURIComponent(document.getElementById('au_flash_mode').value)
+		+ '&flash_hour=' + encodeURIComponent(document.getElementById('au_flash_hour').value)
+		+ '&flash_minute=' + encodeURIComponent(document.getElementById('au_flash_minute').value)
+		+ '&keep_config=' + (document.getElementById('au_keep_config').checked ? '1' : '0');
+	auPost(q, function(ok, r) {
+		sm.style.color = ok ? '#1a7f37' : '#c92a2a';
+		sm.textContent = ok ? '已保存并同步定时任务！' : ((r && r.error) || '保存失败');
+		setTimeout(auPoll, 400);
+	});
+}
+
+fillTimeSelects();
+auPoll();
+setInterval(auPoll, 2000);
+//]]></script>
+
+<%+footer%>

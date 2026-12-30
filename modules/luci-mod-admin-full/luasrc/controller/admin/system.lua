@@ -37,6 +37,9 @@ function index()
 	entry({"admin", "system", "flashops", "backup"}, post("action_backup"))
 	entry({"admin", "system", "flashops", "backupmtdblock"}, post("action_backupmtdblock"))
 	entry({"admin", "system", "flashops", "backupfiles"}, form("admin_system/backupfiles"))
+	entry({"admin", "system", "flashops", "autoupgrade"}, call("action_autoupgrade"))
+	entry({"admin", "system", "flashops", "autoupgrade_status"}, call("action_autoupgrade_status"))
+	entry({"admin", "system", "flashops", "autoupgrade_action"}, post("action_autoupgrade_action"))
 
 	-- call() instead of post() due to upload handling!
 	entry({"admin", "system", "flashops", "restore"}, call("action_restore"))
@@ -460,5 +463,205 @@ function ltn12_popen(command)
 		fdi:close()
 		fdo:close()
 		nixio.exec("/bin/sh", "-c", command)
+	end
+end
+
+
+function action_autoupgrade()
+	local tmpl = require "luci.template"
+	tmpl.render("admin_system/autoupgrade")
+end
+
+local function au_readfile(p)
+	local f = io.open(p, "r")
+	if not f then return nil end
+	local d = f:read("*a")
+	f:close()
+	return d
+end
+
+local function au_trim(s)
+	return (s or ""):gsub("^%s+", ""):gsub("%s+$", "")
+end
+
+local function au_parse_kv(raw)
+	local t = {}
+	if not raw then return t end
+	for line in raw:gmatch("[^\r\n]+") do
+		local k, v = line:match("^([%w_]+)=(.*)$")
+		if k then t[k] = v end
+	end
+	return t
+end
+
+function action_autoupgrade_status()
+	local uci = require "luci.model.uci".cursor()
+	local jsonc = require "luci.jsonc"
+	local sys = require "luci.sys"
+	local fs = require "nixio.fs"
+	local http = require "luci.http"
+
+	local cfg = {
+		mode = uci:get("autoupgrade", "main", "mode") or "disabled",
+		base_url = uci:get("autoupgrade", "main", "base_url") or "http://huangdi98.x3322.net:880/sda1/tools/openwrt/update",
+		branch = uci:get("autoupgrade", "main", "branch") or "auto",
+		check_interval = uci:get("autoupgrade", "main", "check_interval") or "daily",
+		check_weekday = uci:get("autoupgrade", "main", "check_weekday") or "0",
+		check_hour = uci:get("autoupgrade", "main", "check_hour") or "3",
+		check_minute = uci:get("autoupgrade", "main", "check_minute") or "0",
+		flash_mode = uci:get("autoupgrade", "main", "flash_mode") or "scheduled",
+		flash_hour = uci:get("autoupgrade", "main", "flash_hour") or "4",
+		flash_minute = uci:get("autoupgrade", "main", "flash_minute") or "30",
+		keep_config = uci:get("autoupgrade", "main", "keep_config") or "1"
+	}
+
+	local board_raw = au_trim(au_readfile("/tmp/sysinfo/board_name"))
+	local board = board_raw:gsub(",", "_"):gsub("[^A-Za-z0-9._-]", "")
+	local model = au_trim(au_readfile("/tmp/sysinfo/model"))
+	local branch = cfg.branch
+	if branch == "" or branch == "auto" then
+		local rel = au_readfile("/etc/openwrt_release") or ""
+		branch = rel:match("DISTRIB_RELEASE=['\"]?(%d+%.%d+)") or "19.07"
+	end
+	local kernel_build = au_trim(sys.exec("uname -r; uname -v") or ""):gsub("\n", " ")
+
+	local df_line = sys.exec("df -k /tmp 2>/dev/null | awk 'NR==2{print $2,$4}'") or ""
+	local tmp_tot, tmp_av = df_line:match("(%d+)%s+(%d+)")
+
+	local st_kv = au_parse_kv(au_readfile("/tmp/fw_autoupgrade.status"))
+	local rd_kv = au_parse_kv(au_readfile("/tmp/autoupgrade.ready"))
+	local remote = nil
+	local rraw = au_readfile("/tmp/fw_latest.json")
+	if rraw and #rraw > 2 then
+		remote = jsonc.parse(rraw)
+	end
+
+	local ready = nil
+	if rd_kv.VERSION and fs.access("/tmp/autoupgrade.bin") then
+		ready = {
+			version = rd_kv.VERSION,
+			md5 = rd_kv.MD5 or "",
+			sha256 = rd_kv.SHA256 or "",
+			size = tonumber(rd_kv.SIZE) or 0,
+			verified_at = rd_kv.VERIFIED_AT or ""
+		}
+	end
+
+	local cron_lines = {}
+	local craw = au_readfile("/etc/crontabs/root") or ""
+	for line in craw:gmatch("[^\r\n]+") do
+		if line:find("# fw-autoupgrade", 1, true) then
+			local expr = line:match("^([^/]+)")
+			local act = line:match("fw%-autoupgrade%s+(%w+)")
+			if expr and act then
+				cron_lines[#cron_lines + 1] = au_trim(expr) .. " (" .. (act == "cron_check" and "检查下载" or "自动刷写") .. ")"
+			end
+		end
+	end
+
+	local log_txt = sys.exec("tail -n 60 /tmp/fw-autoupgrade.log 2>/dev/null") or ""
+	local cl_txt = au_readfile("/tmp/fw_changelog.txt") or ""
+
+	local resp = {
+		model = model,
+		board = board,
+		branch = branch,
+		kernel_build = kernel_build,
+		tmp_total_kb = tonumber(tmp_tot) or 0,
+		tmp_avail_kb = tonumber(tmp_av) or 0,
+		cfg = cfg,
+		last_version = uci:get("autoupgrade", "state", "last_version") or "",
+		last_md5 = uci:get("autoupgrade", "state", "last_md5") or "",
+		last_check = uci:get("autoupgrade", "state", "last_check") or "",
+		run_state = st_kv.STATE or "",
+		run_msg = st_kv.MSG or "",
+		dl_cur = tonumber(st_kv.DL_CUR) or 0,
+		dl_tot = tonumber(st_kv.DL_TOT) or 0,
+		remote = remote,
+		ready = ready,
+		cron_active = (#cron_lines > 0),
+		cron_summary = table.concat(cron_lines, "  |  "),
+		changelog = cl_txt,
+		log = log_txt
+	}
+
+	http.prepare_content("application/json")
+	http.write_json(resp)
+end
+
+function action_autoupgrade_action()
+	local http = require "luci.http"
+	local uci = require "luci.model.uci".cursor()
+	local sys = require "luci.sys"
+	local fs = require "nixio.fs"
+	local act = au_trim(http.formvalue("act") or "")
+
+	http.prepare_content("application/json")
+
+	if act == "save" then
+		local mode = http.formvalue("mode") or "disabled"
+		if mode ~= "disabled" and mode ~= "download_only" and mode ~= "auto" then mode = "disabled" end
+		local base_url = au_trim(http.formvalue("base_url") or "")
+		if base_url == "" then base_url = "http://huangdi98.x3322.net:880/sda1/tools/openwrt/update" end
+		local branch = au_trim(http.formvalue("branch") or "auto")
+		if branch == "" then branch = "auto" end
+		local iv = http.formvalue("check_interval") or "daily"
+		if iv ~= "daily" and iv ~= "weekly" and iv ~= "every12h" and iv ~= "every6h" then iv = "daily" end
+		local wday = tonumber(http.formvalue("check_weekday")) or 0
+		if wday < 0 or wday > 6 then wday = 0 end
+		local ch = tonumber(http.formvalue("check_hour")) or 3
+		if ch < 0 or ch > 23 then ch = 3 end
+		local cm = tonumber(http.formvalue("check_minute")) or 0
+		if cm < 0 or cm > 59 then cm = 0 end
+		local fmode = http.formvalue("flash_mode") or "scheduled"
+		if fmode ~= "scheduled" and fmode ~= "immediate" then fmode = "scheduled" end
+		local fh = tonumber(http.formvalue("flash_hour")) or 4
+		if fh < 0 or fh > 23 then fh = 4 end
+		local fm = tonumber(http.formvalue("flash_minute")) or 30
+		if fm < 0 or fm > 59 then fm = 30 end
+		local keep = (http.formvalue("keep_config") == "0") and "0" or "1"
+
+		if not fs.access("/etc/config/autoupgrade") then
+			local f = io.open("/etc/config/autoupgrade", "w")
+			if f then f:close() end
+		end
+		uci:set("autoupgrade", "main", "autoupgrade")
+		uci:set("autoupgrade", "main", "mode", mode)
+		uci:set("autoupgrade", "main", "base_url", base_url)
+		uci:set("autoupgrade", "main", "branch", branch)
+		uci:set("autoupgrade", "main", "check_interval", iv)
+		uci:set("autoupgrade", "main", "check_weekday", tostring(wday))
+		uci:set("autoupgrade", "main", "check_hour", tostring(ch))
+		uci:set("autoupgrade", "main", "check_minute", tostring(cm))
+		uci:set("autoupgrade", "main", "flash_mode", fmode)
+		uci:set("autoupgrade", "main", "flash_hour", tostring(fh))
+		uci:set("autoupgrade", "main", "flash_minute", tostring(fm))
+		uci:set("autoupgrade", "main", "keep_config", keep)
+		if not uci:get("autoupgrade", "state") then
+			uci:set("autoupgrade", "state", "state")
+		end
+		uci:commit("autoupgrade")
+		sys.call("/usr/sbin/fw-autoupgrade sync_cron >/dev/null 2>&1")
+		http.write_json({ ok = true, msg = "配置已保存并同步定时任务" })
+		return
+	end
+
+	if act == "check" then
+		sys.call("/usr/sbin/fw-autoupgrade check >/dev/null 2>&1 &")
+		http.write_json({ ok = true, msg = "正在联网检查最新版本..." })
+	elseif act == "download" then
+		sys.call("/usr/sbin/fw-autoupgrade download >/dev/null 2>&1 &")
+		http.write_json({ ok = true, msg = "已开始下载固件至 /tmp 并校验..." })
+	elseif act == "flash" then
+		sys.call("/usr/sbin/fw-autoupgrade flash >/dev/null 2>&1 &")
+		http.write_json({ ok = true, msg = "已触发安全刷写升级，请勿断电！" })
+	elseif act == "clean" then
+		sys.call("/usr/sbin/fw-autoupgrade clean >/dev/null 2>&1")
+		http.write_json({ ok = true, msg = "已清理 /tmp 固件缓存" })
+	elseif act == "mark_current" then
+		sys.call("/usr/sbin/fw-autoupgrade mark_current >/dev/null 2>&1")
+		http.write_json({ ok = true, msg = "已将云端版本标记为本机当前已装版本" })
+	else
+		http.write_json({ ok = false, error = "未知操作" })
 	end
 end
