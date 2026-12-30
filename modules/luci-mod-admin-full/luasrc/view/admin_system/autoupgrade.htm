@@ -107,22 +107,23 @@
 		<div class="au-grid">
 			<div class="au-card">
 				<h4><%:本机信息%></h4>
+				<div class="au-kv"><span class="k">当前模式：</span><span class="v" id="au_local_mode"><span class="au-badge au-b-gray">关闭</span></span></div>
 				<div class="au-kv"><span class="k">设备型号：</span><span class="v"><strong id="au_model">-</strong></span></div>
 				<div class="au-kv"><span class="k">机型标识：</span><span class="v"><code id="au_board">-</code> &nbsp;分支 <code id="au_branch">-</code></span></div>
 				<div class="au-kv"><span class="k">构建日期：</span><span class="v"><strong id="au_local_date" style="color:#0b5ed7;font-size:14px;">-</strong> <span id="au_kernel_ver" style="color:#666;"></span></span></div>
-				<div class="au-kv"><span class="k">已记录版本：</span><span class="v" id="au_installed">-</span></div>
+				<div class="au-kv"><span class="k">本机 MD5：</span><span class="v" id="au_installed">-</span></div>
 				<div class="au-kv"><span class="k">/tmp 空间：</span><span class="v" id="au_tmp">-</span></div>
 				<div class="au-kv"><span class="k">定时任务：</span><span class="v" id="au_cron">-</span></div>
 			</div>
 			<div class="au-card">
 				<h4><%:云端最新版本与校验状态%></h4>
 				<div class="au-kv"><span class="k">当前状态：</span><span class="v" id="au_state_badge"><span class="au-badge au-b-gray">读取中...</span></span></div>
-				<div class="au-kv"><span class="k">云端机型：</span><span class="v" id="au_remote_hw">-</span></div>
-				<div class="au-kv"><span class="k">构建日期：</span><span class="v"><strong id="au_remote_date" style="color:#1a7f37;font-size:14px;">尚未检查</strong> <span id="au_date_cmp"></span> <span id="au_remote_size" style="color:#555;"></span></span></div>
+				<div class="au-kv"><span class="k">设备型号：</span><span class="v"><strong id="au_remote_model">-</strong></span></div>
+				<div class="au-kv"><span class="k">机型标识：</span><span class="v" id="au_remote_hw">-</span></div>
+				<div class="au-kv"><span class="k">构建日期：</span><span class="v"><strong id="au_remote_date" style="color:#1a7f37;font-size:14px;">尚未检查</strong> <span id="au_remote_kernel" style="color:#666;"></span> <span id="au_remote_size" style="color:#555;"></span> <span id="au_date_cmp"></span></span></div>
 				<div class="au-kv"><span class="k">云端 MD5：</span><span class="v"><code id="au_remote_md5">-</code></span></div>
 				<div class="au-kv"><span class="k">本地 /tmp：</span><span class="v" id="au_ready_info">未缓存</span></div>
-				<div class="au-kv"><span class="k">探测地址：</span><span class="v"><code id="au_resolved_url">-</code></span></div>
-				<div class="au-kv"><span class="k">上次检查：</span><span class="v" id="au_last_check">-</span></div>
+				<div class="au-kv"><span class="k">探测地址：</span><span class="v"><code id="au_resolved_url">-</code> <span id="au_last_check_wrap" style="color:#666;margin-left:6px;"></span></span></div>
 				<div id="au_prog_wrap" class="au-prog-wrap">
 					<div class="au-prog-bg"><div id="au_prog_fill" class="au-prog-fill"></div></div>
 					<span id="au_prog_txt" style="margin-left:8px;font-weight:600;color:#0b5ed7;">0%</span>
@@ -305,10 +306,20 @@ function renderStatus(d) {
 	document.getElementById('au_local_date').textContent = d.local_build_time || '-';
 	document.getElementById('au_kernel_ver').textContent = d.kernel_ver ? ('(内核 ' + d.kernel_ver + ')') : '';
 
-	var instTxt = d.last_version
-		? (d.last_version + ' (MD5: ' + (d.last_md5 || '').slice(0, 10) + '...)')
-		: '尚未通过在线升级记录（首次使用若已是最新版可点「标记云端为当前已装版本」）';
-	document.getElementById('au_installed').textContent = instTxt;
+	var curMode = (d.cfg && d.cfg.mode) ? d.cfg.mode : 'disabled';
+	var lmEl = document.getElementById('au_local_mode');
+	if (curMode === 'auto') lmEl.innerHTML = '<span class="au-badge au-b-green">全自动升级</span>';
+	else if (curMode === 'download_only') lmEl.innerHTML = '<span class="au-badge au-b-blue">半自动（仅下载校验）</span>';
+	else lmEl.innerHTML = '<span class="au-badge au-b-gray">关闭（仅手动）</span>';
+
+	var instEl = document.getElementById('au_installed');
+	if (d.last_md5) {
+		var md5Match = (d.remote && d.remote.md5 && d.remote.md5 === d.last_md5)
+			? ' <span class="au-badge au-b-green">一致</span>' : '';
+		instEl.innerHTML = '<code>' + d.last_md5 + '</code>' + md5Match;
+	} else {
+		instEl.innerHTML = '<span style="color:#666;">尚未记录（若已刷云端同版可点下方标记）</span>';
+	}
 
 	document.getElementById('au_tmp').innerHTML = '可用 <strong>' + fmtMB(d.tmp_avail_kb * 1024) + '</strong> / 总计 ' + fmtMB(d.tmp_total_kb * 1024);
 	document.getElementById('au_cron').innerHTML = d.cron_active
@@ -333,10 +344,11 @@ function renderStatus(d) {
 	if (showMsg && msg) badgeHtml += ' <span style="color:#c92a2a;margin-left:4px;">' + msg + '</span>';
 	document.getElementById('au_state_badge').innerHTML = badgeHtml;
 
+	document.getElementById('au_remote_model').textContent = (d.remote && d.remote.model) ? d.remote.model : ((d.remote && d.remote.board === d.board && d.model) ? d.model : '-');
 	var rHwEl = document.getElementById('au_remote_hw');
 	if (d.remote && d.remote.board) {
 		var hwHtml = '<code>' + d.remote.board + '</code>';
-		if (d.remote.kernel) hwHtml += ' &nbsp;内核 <code>' + d.remote.kernel + '</code>';
+		if (d.remote.branch) hwHtml += ' &nbsp;分支 <code>' + d.remote.branch + '</code>';
 		if (d.remote.board === d.board || d.remote.board_name === d.board) {
 			hwHtml += ' <span class="au-badge au-b-green">机型匹配</span>';
 		} else {
@@ -346,6 +358,7 @@ function renderStatus(d) {
 	} else {
 		rHwEl.textContent = '-';
 	}
+	document.getElementById('au_remote_kernel').textContent = (d.remote && d.remote.kernel) ? ('(内核 ' + d.remote.kernel + ')') : '';
 
 	var rBuild = (d.remote && (d.remote.build_time || d.remote.date)) ? (d.remote.build_time || d.remote.date) : '尚未检查';
 	document.getElementById('au_remote_date').textContent = rBuild;
@@ -364,7 +377,7 @@ function renderStatus(d) {
 	document.getElementById('au_remote_size').textContent = (d.remote && d.remote.size) ? ('(' + fmtMB(d.remote.size) + ')') : '';
 	document.getElementById('au_remote_md5').textContent = (d.remote && d.remote.md5) ? d.remote.md5 : '-';
 	document.getElementById('au_resolved_url').textContent = d.resolved_url || '未探测';
-	document.getElementById('au_last_check').textContent = d.last_check || '从未检查';
+	document.getElementById('au_last_check_wrap').textContent = d.last_check ? ('(检查于 ' + d.last_check + ')') : '';
 	document.getElementById('btn_au_check').disabled = !hasUrl;
 	document.getElementById('btn_au_dl').disabled = !hasUrl;
 	document.getElementById('btn_au_mark').disabled = !hasUrl;
