@@ -273,9 +273,11 @@ discover_all_versions() {
 	local board_idx="/tmp/fw_board_idx.html"
 	local vtmp="/tmp/fw_ver_item.json"
 	local out_tmp="${VERSIONS_JSON}.tmp"
-	local latest_md5 count=0
+	local latest_md5 latest_dir count=0
 
 	latest_md5="$(json_val "$LATEST_JSON" md5)"
+	latest_dir="$(json_val "$LATEST_JSON" date)"
+	[ -n "$latest_dir" ] || latest_dir="$(json_val "$LATEST_JSON" file | cut -d/ -f1)"
 	printf '[\n' > "$out_tmp"
 
 	if [ -n "$resolved_dir" ] && http_fetch "${resolved_dir}/" "$board_idx" 12; then
@@ -295,14 +297,20 @@ discover_all_versions() {
 					if [ -n "$v_md5" ] && [ -n "$v_ver" ]; then
 						[ "$count" -gt 0 ] && printf ',\n' >> "$out_tmp"
 						# Inject subdir id & is_latest cleanly via lua env vars (Lua 5.1 -e has no arg[])
-						FW_F="$vtmp" FW_SUB="$sub" FW_LMD5="$latest_md5" lua -e '
+						FW_F="$vtmp" FW_SUB="$sub" FW_LDIR="$latest_dir" FW_LMD5="$latest_md5" lua -e '
 							local jsonc = require "luci.jsonc"
 							local f = io.open(os.getenv("FW_F"), "r")
 							local d = f and jsonc.parse(f:read("*a")) or nil
 							if f then f:close() end
 							if d then
-								d.dir = os.getenv("FW_SUB")
-								d.is_latest = (d.md5 == os.getenv("FW_LMD5"))
+								local sub = os.getenv("FW_SUB")
+								local ldir = os.getenv("FW_LDIR") or ""
+								d.dir = sub
+								if ldir ~= "" then
+									d.is_latest = (sub == ldir)
+								else
+									d.is_latest = (d.md5 == os.getenv("FW_LMD5"))
+								end
 								io.write(jsonc.stringify(d))
 							end
 						' >> "$out_tmp" 2>/dev/null && count=$((count + 1))
