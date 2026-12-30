@@ -1,15 +1,15 @@
 module("luci.controller.audiomix", package.seeall)
 
 function index()
-	entry({"admin", "services", "audiomix"}, cbi("audiomix"), _("音频混合"), 60).dependent = true
-	entry({"admin", "services", "audiomix", "apply"}, call("action_apply")).leaf = true
-	entry({"admin", "services", "audiomix", "usb"}, call("action_usb")).leaf = true
-	entry({"admin", "services", "audiomix", "cardinfo"}, call("action_cardinfo")).leaf = true
-	entry({"admin", "services", "audiomix", "volstatus"}, call("action_volstatus")).leaf = true
-	entry({"admin", "services", "audiomix", "volume"}, call("action_volume")).leaf = true
-	entry({"admin", "services", "audiomix", "schedule"}, call("action_schedule")).leaf = true
-	entry({"admin", "services", "audiomix", "init"}, call("action_init")).leaf = true
-	entry({"admin", "services", "audiomix", "targets"}, call("action_targets")).leaf = true
+	entry({"admin", "multimedia", "audiomix"}, cbi("audiomix"), _("音频混合"), 60).dependent = true
+	entry({"admin", "multimedia", "audiomix", "apply"}, call("action_apply")).leaf = true
+	entry({"admin", "multimedia", "audiomix", "usb"}, call("action_usb")).leaf = true
+	entry({"admin", "multimedia", "audiomix", "cardinfo"}, call("action_cardinfo")).leaf = true
+	entry({"admin", "multimedia", "audiomix", "volstatus"}, call("action_volstatus")).leaf = true
+	entry({"admin", "multimedia", "audiomix", "volume"}, call("action_volume")).leaf = true
+	entry({"admin", "multimedia", "audiomix", "schedule"}, call("action_schedule")).leaf = true
+	entry({"admin", "multimedia", "audiomix", "init"}, call("action_init")).leaf = true
+	entry({"admin", "multimedia", "audiomix", "targets"}, call("action_targets")).leaf = true
 end
 
 function action_apply()

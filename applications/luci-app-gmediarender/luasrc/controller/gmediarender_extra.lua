@@ -9,7 +9,7 @@ local SERVER_NAME = {
 }
 
 function index()
-    entry({"admin", "services", "gmediarender", "lyric_state"},
+    entry({"admin", "multimedia", "gmediarender", "lyric_state"},
           call("action_lyric_state")).leaf = true
 end
 

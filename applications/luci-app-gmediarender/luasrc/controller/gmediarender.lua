@@ -2,14 +2,14 @@ module("luci.controller.gmediarender", package.seeall)
 
 function index()
     if not nixio.fs.access("/etc/config/gmediarender") then return end
-    entry({"admin", "services", "gmediarender"}, cbi("gmediarender"), _("GMediaRender"), 60).dependent = true
-    entry({"admin", "services", "gmediarender", "status"}, call("action_status")).leaf = true
-    entry({"admin", "services", "gmediarender", "nowplaying"}, call("action_nowplaying")).leaf = true
-    entry({"admin", "services", "gmediarender", "control"}, call("action_control")).leaf = true
-    entry({"admin", "services", "gmediarender", "download"}, call("action_download")).leaf = true
-    entry({"admin", "services", "gmediarender", "download_log"}, call("action_download_log")).leaf = true
+    entry({"admin", "multimedia", "gmediarender"}, cbi("gmediarender"), _("GMediaRender"), 60).dependent = true
+    entry({"admin", "multimedia", "gmediarender", "status"}, call("action_status")).leaf = true
+    entry({"admin", "multimedia", "gmediarender", "nowplaying"}, call("action_nowplaying")).leaf = true
+    entry({"admin", "multimedia", "gmediarender", "control"}, call("action_control")).leaf = true
+    entry({"admin", "multimedia", "gmediarender", "download"}, call("action_download")).leaf = true
+    entry({"admin", "multimedia", "gmediarender", "download_log"}, call("action_download_log")).leaf = true
     -- 新增浏览目录接口
-    entry({"admin", "services", "gmediarender", "browse"}, call("action_browse")).leaf = true
+    entry({"admin", "multimedia", "gmediarender", "browse"}, call("action_browse")).leaf = true
 end
 
 function action_browse()

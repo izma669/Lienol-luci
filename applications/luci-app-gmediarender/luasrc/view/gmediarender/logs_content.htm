@@ -22,7 +22,7 @@ if action == "clear" then
     fs.writefile("/var/log/gmediarender.log", "")
     fs.writefile("/tmp/gmediarender-lyric.log", "")
     fs.writefile("/tmp/gmediarender_dl.log", "")
-    luci.http.redirect(luci.dispatcher.build_url("admin/services/gmediarender") .. "?tab.gmediarender.main=logs")
+    luci.http.redirect(luci.dispatcher.build_url("admin/multimedia/gmediarender") .. "?tab.gmediarender.main=logs")
     return
 end
 
@@ -50,7 +50,7 @@ else
     if text == "" then text = "(暂无相关日志)" end
 end
 
-local base = luci.dispatcher.build_url("admin/services/gmediarender")
+local base = luci.dispatcher.build_url("admin/multimedia/gmediarender")
 local tabq = "tab.gmediarender.main=logs"
 %>
 

@@ -1,15 +1,15 @@
 module("luci.controller.admin.snapcast", package.seeall)
 
 function index()
-	entry({"admin", "services", "snapcast"}, template("snapcast"), _("Snapcast"), 60).dependent = false
-	entry({"admin", "services", "snapcast", "status"}, call("action_status")).leaf = true
-	entry({"admin", "services", "snapcast", "save"}, call("action_save")).leaf = true
-	entry({"admin", "services", "snapcast", "latency"}, call("action_latency")).leaf = true
-	entry({"admin", "services", "snapcast", "volume"}, call("action_volume")).leaf = true
-	entry({"admin", "services", "snapcast", "pingclient"}, call("action_pingclient")).leaf = true
-	entry({"admin", "services", "snapcast", "ctl"}, call("action_ctl")).leaf = true
-	entry({"admin", "services", "snapcast", "fifo"}, call("action_fifo")).leaf = true
-	entry({"admin", "services", "snapcast", "code"}, call("action_code")).leaf = true
+	entry({"admin", "multimedia", "snapcast"}, template("snapcast"), _("Snapcast"), 60).dependent = false
+	entry({"admin", "multimedia", "snapcast", "status"}, call("action_status")).leaf = true
+	entry({"admin", "multimedia", "snapcast", "save"}, call("action_save")).leaf = true
+	entry({"admin", "multimedia", "snapcast", "latency"}, call("action_latency")).leaf = true
+	entry({"admin", "multimedia", "snapcast", "volume"}, call("action_volume")).leaf = true
+	entry({"admin", "multimedia", "snapcast", "pingclient"}, call("action_pingclient")).leaf = true
+	entry({"admin", "multimedia", "snapcast", "ctl"}, call("action_ctl")).leaf = true
+	entry({"admin", "multimedia", "snapcast", "fifo"}, call("action_fifo")).leaf = true
+	entry({"admin", "multimedia", "snapcast", "code"}, call("action_code")).leaf = true
 end
 
 local function parse_source(value)

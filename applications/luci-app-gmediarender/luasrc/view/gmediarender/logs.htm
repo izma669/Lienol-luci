@@ -26,7 +26,7 @@ if action == "clear" then
     fs.writefile("/var/log/gmediarender.log", "")
     fs.writefile("/tmp/gmediarender-lyric.log", "")
     fs.writefile("/tmp/gmediarender_dl.log", "")
-    luci.http.redirect(luci.dispatcher.build_url("admin/services/gmediarender/logs"))
+    luci.http.redirect(luci.dispatcher.build_url("admin/multimedia/gmediarender/logs"))
     return
 end
 
@@ -54,7 +54,7 @@ else
     if text == "" then text = "(暂无相关日志)" end
 end
 
-local base = luci.dispatcher.build_url("admin/services/gmediarender/logs")
+local base = luci.dispatcher.build_url("admin/multimedia/gmediarender/logs")
 %>
 
 <div class="cbi-map">

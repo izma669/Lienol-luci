@@ -53,7 +53,7 @@ o.inputtitle = translate("扫描现有歌曲")
 o.inputstyle = "apply"
 function o.write()
     luci.sys.call("(/usr/libexec/gmediarender-lyric.lua --scan >/dev/null 2>&1 &)")
-    luci.http.redirect(luci.dispatcher.build_url("admin/services/gmediarender/lyrics"))
+    luci.http.redirect(luci.dispatcher.build_url("admin/multimedia/gmediarender/lyrics"))
 end
 
 s = m:section(SimpleSection)

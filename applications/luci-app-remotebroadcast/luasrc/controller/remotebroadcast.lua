@@ -1,9 +1,9 @@
 module("luci.controller.remotebroadcast", package.seeall)
 
 function index()
-	entry({"admin", "services", "remotebroadcast"}, cbi("remotebroadcast"), "远程广播").leaf = true
-	entry({"admin", "services", "remotebroadcast_probe"}, call("action_probe")).leaf = true
-	entry({"admin", "services", "remotebroadcast_status"}, call("action_status")).leaf = true
+	entry({"admin", "multimedia", "remotebroadcast"}, cbi("remotebroadcast"), "远程广播").leaf = true
+	entry({"admin", "multimedia", "remotebroadcast_probe"}, call("action_probe")).leaf = true
+	entry({"admin", "multimedia", "remotebroadcast_status"}, call("action_status")).leaf = true
 end
 
 local function shq(s)

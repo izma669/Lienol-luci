@@ -107,7 +107,7 @@ function scEditStream(tr){
 	document.getElementById('sc_edit_code').value='正在读取检测接口代码…';
 	document.getElementById('sc_edit_modal').style.display='block';
 	var x=new XMLHttpRequest();
-	x.open('GET','<%=url("admin/services/snapcast/code")%>?_='+Date.now(),true);
+	x.open('GET','<%=url("admin/multimedia/snapcast/code")%>?_='+Date.now(),true);
 	x.onreadystatechange=function(){
 		if(x.readyState!==4) return;
 		try { document.getElementById('sc_edit_code').value=(JSON.parse(x.responseText).code)||''; }
@@ -127,7 +127,7 @@ function scEditApply(){
 }
 function scCtl(op){
 	var x = new XMLHttpRequest();
-	x.open('POST','<%=url("admin/services/snapcast/ctl")%>',true);
+	x.open('POST','<%=url("admin/multimedia/snapcast/ctl")%>',true);
 	x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
 	x.onreadystatechange = function(){ if(x.readyState===4) setTimeout(scLoad,800); };
 	x.send('op='+encodeURIComponent(op));
@@ -179,7 +179,7 @@ function scSave(){
 		'&buffer=' + encodeURIComponent(document.getElementById('sc_buffer').value) +
 		'&streams=' + encodeURIComponent(JSON.stringify(scCollectStreams()));
 	var x = new XMLHttpRequest();
-	x.open('POST','<%=url("admin/services/snapcast/save")%>',true);
+	x.open('POST','<%=url("admin/multimedia/snapcast/save")%>',true);
 	x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
 	x.onreadystatechange = function(){
 		if(x.readyState!==4) return;
@@ -192,21 +192,21 @@ function scSave(){
 }
 function scSetLatency(id, val){
 	var x = new XMLHttpRequest();
-	x.open('POST','<%=url("admin/services/snapcast/latency")%>',true);
+	x.open('POST','<%=url("admin/multimedia/snapcast/latency")%>',true);
 	x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
 	x.onreadystatechange = function(){ if(x.readyState===4) setTimeout(scLoad,700); };
 	x.send('client='+encodeURIComponent(id)+'&latency='+encodeURIComponent(val));
 }
 function scSetVolume(id, val, muted){
 	var x = new XMLHttpRequest();
-	x.open('POST','<%=url("admin/services/snapcast/volume")%>',true);
+	x.open('POST','<%=url("admin/multimedia/snapcast/volume")%>',true);
 	x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
 	x.onreadystatechange = function(){ if(x.readyState===4) setTimeout(scLoad,700); };
 	x.send('client='+encodeURIComponent(id)+'&volume='+encodeURIComponent(val)+'&muted='+(muted?'1':'0'));
 }
 function scPing(ip, id){
 	var x = new XMLHttpRequest();
-	x.open('GET','<%=url("admin/services/snapcast/pingclient")%>?ip='+encodeURIComponent(ip)+'&_='+Date.now(),true);
+	x.open('GET','<%=url("admin/multimedia/snapcast/pingclient")%>?ip='+encodeURIComponent(ip)+'&_='+Date.now(),true);
 	x.onreadystatechange = function(){
 		if(x.readyState!==4) return;
 		var e=document.getElementById(id); if(!e) return;
@@ -218,7 +218,7 @@ function scPing(ip, id){
 function scLoad(){
 	if(document.hidden) return;
 	var x = new XMLHttpRequest();
-	x.open('GET','<%=url("admin/services/snapcast/status")%>?_='+Date.now(),true);
+	x.open('GET','<%=url("admin/multimedia/snapcast/status")%>?_='+Date.now(),true);
 	x.onreadystatechange = function(){
 		if(x.readyState!==4 || x.status!==200) return;
 		var r; try{ r=JSON.parse(x.responseText); }catch(e){ return; }

@@ -1,8 +1,8 @@
 local m = Map("remotebroadcast", translate("远程广播"),
 	translate("把远端服务以本地设备形式广播给内网设备（SSDP 广播代理，独立服务）。"))
 
-local probe_url = luci.dispatcher.build_url("admin", "services", "remotebroadcast_probe") or
-	"/cgi-bin/luci/admin/services/remotebroadcast_probe"
+local probe_url = luci.dispatcher.build_url("admin", "multimedia", "remotebroadcast_probe") or
+	"/cgi-bin/luci/admin/multimedia/remotebroadcast_probe"
 
 local g = m:section(NamedSection, "main", "relay", translate("全局设置"))
 g.anonymous = true
@@ -13,8 +13,8 @@ o.default = "1"
 o.rmempty = false
 o.description = translate("关闭后停止广播和端口映射")
 
-local status_url = luci.dispatcher.build_url("admin", "services", "remotebroadcast_status") or
-	"/cgi-bin/luci/admin/services/remotebroadcast_status"
+local status_url = luci.dispatcher.build_url("admin", "multimedia", "remotebroadcast_status") or
+	"/cgi-bin/luci/admin/multimedia/remotebroadcast_status"
 
 local status_html = [[
 <div style="margin:4px 0 12px 0;padding:10px 12px;border:1px solid #cfe3f7;background:#f6fbff;border-radius:4px;font-size:12px;color:#444;line-height:1.7;">

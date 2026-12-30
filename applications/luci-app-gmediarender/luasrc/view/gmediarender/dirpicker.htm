@@ -42,7 +42,7 @@
         list.innerHTML = '<div class="empty">加载中...</div>';
 
         var xhr = new XMLHttpRequest();
-        xhr.open('GET', '/cgi-bin/luci/admin/services/gmediarender/browse?path='
+        xhr.open('GET', '/cgi-bin/luci/admin/multimedia/gmediarender/browse?path='
             + encodeURIComponent(path), true);
         xhr.onreadystatechange = function() {
             if (xhr.readyState !== 4) return;

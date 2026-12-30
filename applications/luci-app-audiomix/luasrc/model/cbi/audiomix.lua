@@ -89,7 +89,7 @@ function o.cfgvalue(self, section)
 	function setVol(v){
 		if(msg) msg.textContent='应用中…';
 		var x=new XMLHttpRequest();
-		x.open('POST','/cgi-bin/luci/admin/services/audiomix/volume',true);
+		x.open('POST','/cgi-bin/luci/admin/multimedia/audiomix/volume',true);
 		x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');
 		x.onreadystatechange=function(){ if(x.readyState===4&&msg) msg.textContent=(x.status===200?'已应用':'失败'); };
 		x.send('value='+encodeURIComponent(v));
@@ -97,7 +97,7 @@ function o.cfgvalue(self, section)
 	function poll(){
 		if(hold) return;
 		var x=new XMLHttpRequest();
-		x.open('GET','/cgi-bin/luci/admin/services/audiomix/volstatus?_='+Date.now(),true);
+		x.open('GET','/cgi-bin/luci/admin/multimedia/audiomix/volstatus?_='+Date.now(),true);
 		x.onreadystatechange=function(){
 			if(x.readyState!==4||x.status!==200) return;
 			try { var r=JSON.parse(x.responseText); if(typeof r.volume==='number'){ slider.value=r.volume; if(label) label.textContent=r.volume+'%'; } } catch(e){}
@@ -160,7 +160,7 @@ function adspLoadCard(){
 	if(!box) return;
 	box.textContent='检测中…';
 	var x=new XMLHttpRequest();
-	x.open('GET','/cgi-bin/luci/admin/services/audiomix/cardinfo?_='+Date.now(),true);
+	x.open('GET','/cgi-bin/luci/admin/multimedia/audiomix/cardinfo?_='+Date.now(),true);
 	x.onreadystatechange=function(){
 		if(x.readyState!==4) return;
 		if(x.status!==200){ box.textContent='声卡检测失败'; return; }
@@ -203,7 +203,7 @@ function audiomixUsbRefresh() {
 	b.disabled=true;
 	if(m)m.textContent='正在重新绑定 USB 声卡…';
 	var x=new XMLHttpRequest();
-	x.open('POST','/cgi-bin/luci/admin/services/audiomix/usb',true);
+	x.open('POST','/cgi-bin/luci/admin/multimedia/audiomix/usb',true);
 	x.setRequestHeader('X-Requested-With','XMLHttpRequest');
 	x.onreadystatechange=function(){
 		if(x.readyState!==4)return;
@@ -236,7 +236,7 @@ o.default = [[
 document.getElementById('adsp_init_btn').onclick = function(){
 	var b=this,m=document.getElementById('adsp_init_msg');
 	if(b.disabled)return; b.disabled=true; if(m)m.textContent='检测中…';
-	var x=new XMLHttpRequest(); x.open('POST','/cgi-bin/luci/admin/services/audiomix/init',true);
+	var x=new XMLHttpRequest(); x.open('POST','/cgi-bin/luci/admin/multimedia/audiomix/init',true);
 	x.setRequestHeader('X-Requested-With','XMLHttpRequest');
 	x.onreadystatechange=function(){ if(x.readyState!==4)return; b.disabled=false; if(m)m.textContent=(x.status===200?'已初始化，正在刷新':'失败'); if(x.status===200) setTimeout(function(){location.reload();},1200); };
 	x.send();

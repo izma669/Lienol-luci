@@ -32,6 +32,8 @@ function index()
 	entry({"admin", "nas"}, firstchild(), _("NAS"), 44).index = true
 	
 	entry({"admin", "vpn"}, firstchild(), _("VPN"), 44).index = true
+	
+	entry({"admin", "multimedia"}, firstchild(), _("多媒体"), 46).index = true
 
 	entry({"admin", "logout"}, call("action_logout"), _("Logout"), 90)
 end
