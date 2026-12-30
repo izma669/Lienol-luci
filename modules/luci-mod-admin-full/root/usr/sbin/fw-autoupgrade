@@ -1,11 +1,15 @@
 #!/bin/sh
-# OpenWrt Brick-Proof Auto-Upgrade Engine
-# Supports: check / download (to /tmp + MD5 + SHA256 + sysupgrade -T) / flash / sync_cron / cron_check / cron_flash / clean / mark_current
+# OpenWrt Brick-Proof Passive Auto-Upgrade Engine
+# - Default firmware has NO hardcoded update URL (100% passive after factory reset)
+# - Once base_url is configured in /etc/config/autoupgrade, automatically probes subdirectories
+#   to locate the matching board's latest.json and downloads firmware via relative paths
+#   so domain changes never break upgrades.
 
 LOCK_DIR="/var/lock/fw-autoupgrade.lock"
 LOCK_HELD=0
 LOG_FILE="/tmp/fw-autoupgrade.log"
 LATEST_JSON="/tmp/fw_latest.json"
+RESOLVED_URL_FILE="/tmp/fw_resolved_url"
 CHANGELOG_TXT="/tmp/fw_changelog.txt"
 IMG_FILE="/tmp/autoupgrade.bin"
 IMG_PART="/tmp/autoupgrade.bin.part"
@@ -20,7 +24,6 @@ log_msg() {
 	msg="[$ts] $*"
 	echo "$msg" >> "$LOG_FILE"
 	logger -t fw-autoupgrade "$*"
-	# Keep log under 300 lines
 	if [ "$(wc -l < "$LOG_FILE" 2>/dev/null || echo 0)" -gt 300 ]; then
 		tail -n 200 "$LOG_FILE" > "${LOG_FILE}.tmp" && mv -f "${LOG_FILE}.tmp" "$LOG_FILE"
 	fi
@@ -76,7 +79,7 @@ ensure_uci_sections() {
 	uci -q get autoupgrade.main >/dev/null 2>&1 || {
 		uci set autoupgrade.main=autoupgrade
 		uci set autoupgrade.main.mode='disabled'
-		uci set autoupgrade.main.base_url='http://huangdi98.x3322.net:880/sda1/tools/openwrt/update'
+		uci set autoupgrade.main.base_url=''
 		uci set autoupgrade.main.branch='auto'
 		uci set autoupgrade.main.check_interval='daily'
 		uci set autoupgrade.main.check_weekday='0'
@@ -113,8 +116,9 @@ get_branch() {
 
 get_base_url() {
 	local u
-	u="$(uci_get main.base_url 'http://huangdi98.x3322.net:880/sda1/tools/openwrt/update')"
-	echo "${u%/}"
+	u="$(uci_get main.base_url '')"
+	u="$(printf '%s' "$u" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s:/*$::')"
+	echo "$u"
 }
 
 json_val() {
@@ -126,7 +130,7 @@ json_val() {
 http_fetch() {
 	local url="$1" out="$2" timeout="${3:-15}"
 	if command -v curl >/dev/null 2>&1; then
-		curl -fsSL --connect-timeout 10 --max-time "$timeout" -o "$out" "$url" 2>/dev/null
+		curl -fsSL --connect-timeout 8 --max-time "$timeout" -o "$out" "$url" 2>/dev/null
 	else
 		wget -q -T "$timeout" -O "$out" "$url" 2>/dev/null
 	fi
@@ -137,17 +141,22 @@ check_online() {
 	return 0
 }
 
-board_matches() {
+board_matches_file() {
+	local jf="$1"
 	local local_raw local_slug r_board r_bname
 	local_raw="$(get_board_raw)"
 	local_slug="$(get_board_slug)"
-	r_board="$(json_val "$LATEST_JSON" board)"
-	r_bname="$(json_val "$LATEST_JSON" board_name)"
+	r_board="$(json_val "$jf" board)"
+	r_bname="$(json_val "$jf" board_name)"
 	[ -n "$local_slug" ] || return 1
 	if [ "$r_board" = "$local_slug" ] || [ "$r_board" = "$local_raw" ] || [ "$r_bname" = "$local_raw" ] || [ "$r_bname" = "$local_slug" ]; then
 		return 0
 	fi
 	return 1
+}
+
+board_matches() {
+	board_matches_file "$LATEST_JSON"
 }
 
 is_already_installed() {
@@ -170,57 +179,130 @@ is_already_installed() {
 	return 1
 }
 
+try_probe_candidate() {
+	local cand_url="$1"
+	rm -f "${LATEST_JSON}.tmp"
+	http_fetch "$cand_url" "${LATEST_JSON}.tmp" 12 || return 1
+	local r_ver r_md5
+	r_ver="$(json_val "${LATEST_JSON}.tmp" version)"
+	r_md5="$(json_val "${LATEST_JSON}.tmp" md5)"
+	[ -n "$r_ver" ] && [ -n "$r_md5" ] || { rm -f "${LATEST_JSON}.tmp"; return 1; }
+	if ! board_matches_file "${LATEST_JSON}.tmp"; then
+		log_msg "探测到 $cand_url 但机型不匹配（本机 $(get_board_raw)），跳过"
+		rm -f "${LATEST_JSON}.tmp"
+		return 1
+	fi
+	# Match! Save resolved manifest and its parent directory URL
+	mv -f "${LATEST_JSON}.tmp" "$LATEST_JSON"
+	local parent_dir="${cand_url%/*}"
+	printf '%s\n%s\n' "$cand_url" "$parent_dir" > "$RESOLVED_URL_FILE"
+	return 0
+}
+
+extract_html_subdirs() {
+	local html_file="$1"
+	# Extract clean relative directory names from Apache/Nginx/uhttpd HTML index
+	grep -oE 'href=["'\''][^"'\''?#]+/["'\'']' "$html_file" 2>/dev/null \
+		| sed -E "s/^href=['\"]//;s/['\"]$//;s:/$::" \
+		| awk -F'/' '{ d=$NF; if (d != "" && d != "." && d != ".." && d !~ /^[a-z]+:/) print d }' \
+		| sort -u
+}
+
+probe_subdirectories() {
+	local base="$1" branch="$2" board="$3" board_raw="$4"
+
+	# 1. If user entered a direct .json URL
+	case "$base" in
+		*.json)
+			try_probe_candidate "$base" && return 0
+			return 1
+			;;
+	esac
+
+	# 2. Fast deterministic candidates covering all common URL entry depths:
+	#    - base = .../update                -> base/<branch>/<board>/latest.json
+	#    - base = .../update/19.07          -> base/<board>/latest.json
+	#    - base = .../update/19.07/<board>  -> base/latest.json
+	local c
+	for c in \
+		"${base}/${branch}/${board}/latest.json" \
+		"${base}/${board}/latest.json" \
+		"${base}/latest.json" \
+		"${base}/${branch}/${board_raw}/latest.json" \
+		"${base}/${board_raw}/latest.json"
+	do
+		if try_probe_candidate "$c"; then
+			return 0
+		fi
+	done
+
+	# 3. Dynamic HTML directory probing (1 level down under base) so custom subdir layouts still work
+	local idx_tmp="/tmp/fw_dir_idx.html"
+	if http_fetch "${base}/" "$idx_tmp" 12; then
+		local sub
+		for sub in $(extract_html_subdirs "$idx_tmp"); do
+			[ "$sub" = "$branch" ] && continue
+			[ "$sub" = "$board" ] && continue
+			if try_probe_candidate "${base}/${sub}/${board}/latest.json"; then
+				rm -f "$idx_tmp"
+				return 0
+			fi
+			if try_probe_candidate "${base}/${sub}/latest.json"; then
+				rm -f "$idx_tmp"
+				return 0
+			fi
+		done
+		rm -f "$idx_tmp"
+	fi
+	return 1
+}
+
 do_check() {
 	ensure_uci_sections
+	local base
+	base="$(get_base_url)"
+	if [ -z "$base" ]; then
+		log_msg "检查跳过：尚未配置固件升级地址（被动待机）"
+		set_status "unconfigured" "未配置固件升级地址，请先填写并保存"
+		return 1
+	fi
+
 	if ! check_online; then
 		log_msg "检查更新跳过：当前无默认外网路由（未联网）"
 		set_status "error" "当前未联网，跳过检查"
 		return 1
 	fi
 
-	local base branch board url cl_rel cl_url
-	base="$(get_base_url)"
+	local branch board board_raw
 	branch="$(get_branch)"
 	board="$(get_board_slug)"
-	url="${base}/${branch}/${board}/latest.json"
+	board_raw="$(get_board_raw)"
 
-	set_status "checking" "正在检查 ${url} ..."
-	log_msg "开始检查更新: $url"
+	set_status "checking" "正在探测 ${base} 下层目录查找机型 ${board} 的固件..."
+	log_msg "开始在 ${base} 下层目录探测机型 ${board} (分支 ${branch}) 的更新清单"
 
-	if ! http_fetch "$url" "${LATEST_JSON}.tmp" 15; then
-		rm -f "${LATEST_JSON}.tmp"
-		log_msg "检查更新失败：无法获取 $url"
-		set_status "error" "无法连接更新服务器或该机型尚无发布版本"
+	if ! probe_subdirectories "$base" "$branch" "$board" "$board_raw"; then
+		log_msg "探测失败：在 ${base} 下未找到适配机型 ${board} 的 latest.json"
+		set_status "error" "未在配置的网址下探测到适配机型 ${board} 的固件"
 		return 1
 	fi
 
-	local r_ver r_md5 r_sha
-	r_ver="$(json_val "${LATEST_JSON}.tmp" version)"
-	r_md5="$(json_val "${LATEST_JSON}.tmp" md5)"
-	r_sha="$(json_val "${LATEST_JSON}.tmp" sha256)"
-	if [ -z "$r_ver" ] || [ -z "$r_md5" ]; then
-		rm -f "${LATEST_JSON}.tmp"
-		log_msg "检查更新失败：latest.json 格式无效"
-		set_status "error" "latest.json 格式无效"
-		return 1
-	fi
+	local resolved_json resolved_dir r_ver r_md5 cl_rel
+	resolved_json="$(sed -n '1p' "$RESOLVED_URL_FILE" 2>/dev/null)"
+	resolved_dir="$(sed -n '2p' "$RESOLVED_URL_FILE" 2>/dev/null)"
+	r_ver="$(json_val "$LATEST_JSON" version)"
+	r_md5="$(json_val "$LATEST_JSON" md5)"
 
-	mv -f "${LATEST_JSON}.tmp" "$LATEST_JSON"
 	uci set autoupgrade.state.last_check="$(date '+%Y-%m-%d %H:%M:%S')"
 	uci commit autoupgrade 2>/dev/null
 
-	# Fetch changelog (best-effort)
+	# Fetch changelog relative to resolved_dir (domain-independent!)
 	cl_rel="$(json_val "$LATEST_JSON" changelog)"
-	if [ -n "$cl_rel" ]; then
-		cl_url="${base}/${branch}/${board}/${cl_rel}"
-		http_fetch "$cl_url" "${CHANGELOG_TXT}.tmp" 15 && mv -f "${CHANGELOG_TXT}.tmp" "$CHANGELOG_TXT" || rm -f "${CHANGELOG_TXT}.tmp"
+	if [ -n "$cl_rel" ] && [ -n "$resolved_dir" ]; then
+		http_fetch "${resolved_dir}/${cl_rel}" "${CHANGELOG_TXT}.tmp" 15 && mv -f "${CHANGELOG_TXT}.tmp" "$CHANGELOG_TXT" || rm -f "${CHANGELOG_TXT}.tmp"
 	fi
 
-	if ! board_matches; then
-		log_msg "安全拒绝：云端机型与本机 $(get_board_raw) 不匹配！"
-		set_status "error" "云端固件机型与本机不匹配，已拒绝"
-		return 2
-	fi
+	log_msg "探测成功: $resolved_json -> 版本 $r_ver (MD5=$r_md5)"
 
 	if is_already_installed; then
 		log_msg "检查完成：云端版本 $r_ver 已是当前已安装版本，无需升级"
@@ -235,7 +317,15 @@ do_check() {
 
 do_download() {
 	ensure_uci_sections
-	if ! [ -s "$LATEST_JSON" ]; then
+	local base
+	base="$(get_base_url)"
+	if [ -z "$base" ]; then
+		log_msg "下载中止：尚未配置固件升级地址"
+		set_status "unconfigured" "未配置固件升级地址，请先填写并保存"
+		return 1
+	fi
+
+	if ! [ -s "$LATEST_JSON" ] || ! [ -s "$RESOLVED_URL_FILE" ]; then
 		do_check || return 1
 	fi
 
@@ -245,25 +335,27 @@ do_download() {
 		return 1
 	fi
 
-	local base branch board r_ver r_file r_url r_size r_md5 r_sha
-	base="$(get_base_url)"
-	branch="$(get_branch)"
+	local resolved_dir board r_ver r_file r_url r_size r_md5 r_sha
+	resolved_dir="$(sed -n '2p' "$RESOLVED_URL_FILE" 2>/dev/null)"
 	board="$(get_board_slug)"
 	r_ver="$(json_val "$LATEST_JSON" version)"
 	r_file="$(json_val "$LATEST_JSON" file)"
-	r_url="$(json_val "$LATEST_JSON" url)"
 	r_size="$(json_val "$LATEST_JSON" size)"
 	r_md5="$(json_val "$LATEST_JSON" md5)"
 	r_sha="$(json_val "$LATEST_JSON" sha256)"
-	[ -n "$r_url" ] || r_url="${base}/${branch}/${board}/${r_file}"
+
+	# Prefer relative path under resolved_dir so domain changes NEVER break downloads!
+	if [ -n "$resolved_dir" ] && [ -n "$r_file" ]; then
+		r_url="${resolved_dir}/${r_file}"
+	else
+		r_url="$(json_val "$LATEST_JSON" url)"
+	fi
 	[ -n "$r_size" ] || r_size=0
 
-	# Check if already downloaded & verified for this exact MD5
 	if [ -f "$IMG_FILE" ] && [ -f "$READY_FILE" ]; then
-		local cur_md5
+		local cur_md5 actual_md5
 		cur_md5="$(sed -n 's/^MD5=//p' "$READY_FILE" 2>/dev/null)"
 		if [ "$cur_md5" = "$r_md5" ]; then
-			local actual_md5
 			actual_md5="$(md5sum "$IMG_FILE" 2>/dev/null | awk '{print $1}')"
 			if [ "$actual_md5" = "$r_md5" ]; then
 				log_msg "固件 $r_ver 已存在于 /tmp 且 MD5 校验有效，跳过重复下载"
@@ -273,7 +365,6 @@ do_download() {
 		fi
 	fi
 
-	# Check /tmp free space (need firmware size + 20MB buffer)
 	local avail_kb need_kb
 	avail_kb="$(df -k /tmp 2>/dev/null | awk 'NR==2 {print $4}')"
 	need_kb=$(( (r_size / 1024) + 20480 ))
@@ -287,7 +378,6 @@ do_download() {
 	log_msg "开始下载固件 $r_ver -> $IMG_PART ($r_url)"
 	set_status "downloading" "正在下载 $r_ver 到 /tmp ..." 0 "$r_size"
 
-	# Download in foreground with background progress updater
 	(
 		while [ -f "$IMG_PART" ] || [ -d "$LOCK_DIR" ]; do
 			if [ -f "$IMG_PART" ]; then
@@ -320,7 +410,6 @@ do_download() {
 	got_size="$(wc -c < "$IMG_PART" 2>/dev/null || echo 0)"
 	set_status "verifying" "下载完成，正在校验 MD5 / SHA256 与固件完整性..." "$got_size" "$r_size"
 
-	# 1. File size check
 	if [ "$r_size" -gt 0 ] && [ "$got_size" -ne "$r_size" ]; then
 		rm -f "$IMG_PART"
 		log_msg "校验失败：文件大小不符（本地=${got_size}，期望=${r_size}）"
@@ -328,7 +417,6 @@ do_download() {
 		return 1
 	fi
 
-	# 2. MD5 check
 	local actual_md5
 	actual_md5="$(md5sum "$IMG_PART" 2>/dev/null | awk '{print $1}')"
 	if [ -z "$actual_md5" ] || [ "$actual_md5" != "$r_md5" ]; then
@@ -339,7 +427,6 @@ do_download() {
 	fi
 	log_msg "MD5 校验通过: $actual_md5"
 
-	# 3. SHA256 check (if sha256sum available and manifest has sha256)
 	if [ -n "$r_sha" ] && command -v sha256sum >/dev/null 2>&1; then
 		local actual_sha
 		actual_sha="$(sha256sum "$IMG_PART" 2>/dev/null | awk '{print $1}')"
@@ -352,7 +439,6 @@ do_download() {
 		log_msg "SHA256 校验通过: $actual_sha"
 	fi
 
-	# 4. OpenWrt sysupgrade -T hardware & metadata validation
 	if ! /sbin/sysupgrade -T "$IMG_PART" >/tmp/fw_sysupgrade_test.log 2>&1; then
 		local terr
 		terr="$(cat /tmp/fw_sysupgrade_test.log 2>/dev/null | tr '\n' ' ')"
@@ -400,7 +486,6 @@ do_flash() {
 		return 1
 	fi
 
-	# Re-verify MD5 right before flashing
 	local actual_md5
 	actual_md5="$(md5sum "$IMG_FILE" 2>/dev/null | awk '{print $1}')"
 	if [ -z "$actual_md5" ] || [ "$actual_md5" != "$r_md5" ]; then
@@ -410,7 +495,6 @@ do_flash() {
 		return 1
 	fi
 
-	# Re-verify sysupgrade -T right before flashing
 	if ! /sbin/sysupgrade -T "$IMG_FILE" >/dev/null 2>&1; then
 		rm -f "$IMG_FILE" "$READY_FILE"
 		log_msg "刷前 sysupgrade -T 验证失败！已中止刷写"
@@ -418,7 +502,6 @@ do_flash() {
 		return 1
 	fi
 
-	# Persist installed version/hash BEFORE sysupgrade so router will never re-flash same version after reboot
 	uci set autoupgrade.state.last_version="$r_ver"
 	uci set autoupgrade.state.last_md5="$r_md5"
 	uci set autoupgrade.state.last_sha256="$r_sha"
@@ -436,7 +519,6 @@ do_flash() {
 	fi
 	set_status "flashing" "正在刷写固件 $r_ver，路由器即将重启，请勿断电！"
 
-	# Detach sysupgrade cleanly so HTTP/cron caller can return
 	( sleep 2; /sbin/sysupgrade $keep_opt "$IMG_FILE" ) >/dev/null 2>&1 &
 	return 0
 }
@@ -446,10 +528,10 @@ do_sync_cron() {
 	mkdir -p /etc/crontabs 2>/dev/null
 	touch "$CRON_FILE"
 
-	# Remove old entries
 	grep -v "$CRON_TAG" "$CRON_FILE" > "${CRON_FILE}.tmp" 2>/dev/null || true
 
-	local mode interval wday ch cm fmode fh fm
+	local base mode interval wday ch cm fmode fh fm
+	base="$(get_base_url)"
 	mode="$(uci_get main.mode disabled)"
 	interval="$(uci_get main.check_interval daily)"
 	wday="$(uci_get main.check_weekday 0)"
@@ -459,7 +541,8 @@ do_sync_cron() {
 	fh="$(uci_get main.flash_hour 4)"
 	fm="$(uci_get main.flash_minute 30)"
 
-	if [ "$mode" = "download_only" ] || [ "$mode" = "auto" ]; then
+	# Passive safety: NEVER register cron jobs when base_url is empty!
+	if [ -n "$base" ] && { [ "$mode" = "download_only" ] || [ "$mode" = "auto" ]; }; then
 		local expr
 		case "$interval" in
 			every6h)  expr="$cm */6 * * *" ;;
@@ -470,7 +553,7 @@ do_sync_cron() {
 		echo "$expr /usr/sbin/fw-autoupgrade cron_check >/dev/null 2>&1 $CRON_TAG" >> "${CRON_FILE}.tmp"
 	fi
 
-	if [ "$mode" = "auto" ] && [ "$fmode" = "scheduled" ]; then
+	if [ -n "$base" ] && [ "$mode" = "auto" ] && [ "$fmode" = "scheduled" ]; then
 		echo "$fm $fh * * * /usr/sbin/fw-autoupgrade cron_flash >/dev/null 2>&1 $CRON_TAG" >> "${CRON_FILE}.tmp"
 	fi
 
@@ -479,7 +562,11 @@ do_sync_cron() {
 		/etc/init.d/cron enable >/dev/null 2>&1 || true
 		/etc/init.d/cron restart >/dev/null 2>&1 || true
 	fi
-	log_msg "定时任务已同步 (mode=$mode, interval=$interval ${ch}:${cm}, flash=$fmode ${fh}:${fm})"
+	if [ -z "$base" ]; then
+		log_msg "未配置升级地址，自动升级定时任务保持关闭（被动待机）"
+	else
+		log_msg "定时任务已同步 (mode=$mode, interval=$interval ${ch}:${cm}, flash=$fmode ${fh}:${fm})"
+	fi
 }
 
 do_clean() {
@@ -489,6 +576,7 @@ do_clean() {
 
 do_mark_current() {
 	ensure_uci_sections
+	[ -n "$(get_base_url)" ] || { set_status "unconfigured" "未配置固件升级地址"; return 1; }
 	if [ ! -s "$LATEST_JSON" ]; then
 		do_check || return 1
 	fi
@@ -508,6 +596,7 @@ do_mark_current() {
 
 do_cron_check() {
 	ensure_uci_sections
+	[ -n "$(get_base_url)" ] || exit 0
 	local mode fmode
 	mode="$(uci_get main.mode disabled)"
 	fmode="$(uci_get main.flash_mode scheduled)"
@@ -525,6 +614,7 @@ do_cron_check() {
 
 do_cron_flash() {
 	ensure_uci_sections
+	[ -n "$(get_base_url)" ] || exit 0
 	local mode fmode
 	mode="$(uci_get main.mode disabled)"
 	fmode="$(uci_get main.flash_mode scheduled)"

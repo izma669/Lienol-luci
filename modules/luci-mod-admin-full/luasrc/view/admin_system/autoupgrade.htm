@@ -120,6 +120,7 @@
 				<div class="au-kv"><span class="k">固件大小：</span><span id="au_remote_size">-</span></div>
 				<div class="au-kv"><span class="k">云端 MD5：</span><code id="au_remote_md5">-</code></div>
 				<div class="au-kv"><span class="k">本地 /tmp：</span><span id="au_ready_info">未缓存</span></div>
+				<div class="au-kv"><span class="k">探测地址：</span><code id="au_resolved_url">-</code></div>
 				<div class="au-kv"><span class="k">上次检查：</span><span id="au_last_check">-</span></div>
 				<div id="au_prog_wrap" class="au-prog-wrap">
 					<div class="au-prog-bg"><div id="au_prog_fill" class="au-prog-fill"></div></div>
@@ -146,7 +147,7 @@
 	<fieldset class="cbi-section">
 		<legend><%:自动升级策略配置%></legend>
 		<div class="au-tip">
-			<strong>安全机制说明：</strong>自动升级在联网时检查机型完全匹配的 <code>latest.json</code>；下载至 <code>/tmp</code> 前先检查剩余空间（需固件大小 + 20MB 余量），下载后依次进行 <strong>文件大小 + MD5 + SHA256 + sysupgrade -T</strong> 四重校验，全部通过才会按计划时间刷写；刷写前自动记录版本 MD5，重启后不会陷入重复刷机循环。
+			<strong>被动安全设计：</strong>固件本身不内置任何升级域名，配置保存在 <code>/etc/config/autoupgrade</code>（恢复出厂后默认清空且关闭）。只有手动配置升级网址后，路由器才会探测下层目录寻找适配本机型的 <code>latest.json</code>，并执行 <strong>/tmp 余量检查 + 文件大小 + MD5 + SHA256 + sysupgrade -T</strong> 校验；刷前记录版本 MD5 防止循环重刷。
 		</div>
 
 		<div class="cbi-section-node">
@@ -164,8 +165,8 @@
 			<div class="cbi-value">
 				<label class="cbi-value-title" for="au_base_url"><%:更新库基础地址%></label>
 				<div class="cbi-value-field">
-					<input type="text" class="cbi-input-text" id="au_base_url" style="width:420px;max-width:100%;" />
-					<div class="cbi-value-description">实际请求路径为：<code>基础地址/&lt;分支&gt;/&lt;机型&gt;/latest.json</code></div>
+					<input type="text" class="cbi-input-text" id="au_base_url" style="width:440px;max-width:100%;" placeholder="留空则禁用自动升级，例如：http://your-domain:880/sda1/tools/openwrt/update" />
+					<div class="cbi-value-description">默认留空（恢复出厂后不主动联网升级）。填写后引擎将自动向该网址的下层目录探测适配本机型号的 <code>latest.json</code>，且优先按相对路径下载固件，以后换域名只需改此地址。</div>
 				</div>
 			</div>
 
@@ -315,7 +316,10 @@ function renderStatus(d) {
 	var st = d.run_state || '';
 	var msg = d.run_msg || '';
 	var badgeHtml = '<span class="au-badge au-b-gray">空闲</span>';
-	if (st === 'checking') badgeHtml = '<span class="au-badge au-b-blue">正在检查更新...</span>';
+	var hasUrl = !!(d.cfg && d.cfg.base_url && d.cfg.base_url.trim());
+	if (!hasUrl) badgeHtml = '<span class="au-badge au-b-gray">被动待机（未配置升级地址）</span>';
+	else if (st === 'unconfigured') badgeHtml = '<span class="au-badge au-b-gray">未配置升级地址</span>';
+	else if (st === 'checking') badgeHtml = '<span class="au-badge au-b-blue">正在探测下层目录...</span>';
 	else if (st === 'downloading') badgeHtml = '<span class="au-badge au-b-blue">正在下载固件到 /tmp ...</span>';
 	else if (st === 'verifying') badgeHtml = '<span class="au-badge au-b-blue">正在校验 MD5 / SHA256 ...</span>';
 	else if (st === 'flashing') badgeHtml = '<span class="au-badge au-b-red">正在刷写固件，请勿断电！</span>';
@@ -330,7 +334,11 @@ function renderStatus(d) {
 	document.getElementById('au_remote_date').textContent = (d.remote && d.remote.date) ? ('(' + d.remote.date + ')') : '';
 	document.getElementById('au_remote_size').textContent = (d.remote && d.remote.size) ? fmtMB(d.remote.size) : '-';
 	document.getElementById('au_remote_md5').textContent = (d.remote && d.remote.md5) ? d.remote.md5 : '-';
+	document.getElementById('au_resolved_url').textContent = d.resolved_url || '未探测';
 	document.getElementById('au_last_check').textContent = d.last_check || '从未检查';
+	document.getElementById('btn_au_check').disabled = !hasUrl;
+	document.getElementById('btn_au_dl').disabled = !hasUrl;
+	document.getElementById('btn_au_mark').disabled = !hasUrl;
 
 	var pw = document.getElementById('au_prog_wrap');
 	if ((st === 'downloading' || st === 'verifying') && d.dl_tot > 0) {
@@ -369,7 +377,7 @@ function renderStatus(d) {
 	if (!auInited && d.cfg) {
 		auInited = true;
 		document.getElementById('au_mode').value = d.cfg.mode || 'disabled';
-		document.getElementById('au_base_url').value = d.cfg.base_url || 'http://huangdi98.x3322.net:880/sda1/tools/openwrt/update';
+		document.getElementById('au_base_url').value = d.cfg.base_url || '';
 		document.getElementById('au_branch').value = d.cfg.branch || 'auto';
 		document.getElementById('au_check_interval').value = d.cfg.check_interval || 'daily';
 		document.getElementById('au_check_weekday').value = String(d.cfg.check_weekday || '0');
@@ -428,6 +436,12 @@ function auConfirmFlash() {
 }
 
 function auSaveConfig() {
+	var urlVal = document.getElementById('au_base_url').value.trim();
+	var modeVal = document.getElementById('au_mode').value;
+	if (modeVal !== 'disabled' && !urlVal) {
+		alert('请先填写「更新库基础地址」再开启半自动或全自动升级！');
+		return;
+	}
 	var sm = document.getElementById('au_save_msg');
 	sm.style.color = '#0b5ed7';
 	sm.textContent = '正在保存并同步定时任务...';

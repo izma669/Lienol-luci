@@ -503,7 +503,7 @@ function action_autoupgrade_status()
 
 	local cfg = {
 		mode = uci:get("autoupgrade", "main", "mode") or "disabled",
-		base_url = uci:get("autoupgrade", "main", "base_url") or "http://huangdi98.x3322.net:880/sda1/tools/openwrt/update",
+		base_url = uci:get("autoupgrade", "main", "base_url") or "",
 		branch = uci:get("autoupgrade", "main", "branch") or "auto",
 		check_interval = uci:get("autoupgrade", "main", "check_interval") or "daily",
 		check_weekday = uci:get("autoupgrade", "main", "check_weekday") or "0",
@@ -561,6 +561,8 @@ function action_autoupgrade_status()
 
 	local log_txt = sys.exec("tail -n 60 /tmp/fw-autoupgrade.log 2>/dev/null") or ""
 	local cl_txt = au_readfile("/tmp/fw_changelog.txt") or ""
+	local resolved_raw = au_readfile("/tmp/fw_resolved_url") or ""
+	local resolved_url = au_trim(resolved_raw:match("^([^\r\n]+)") or "")
 
 	local resp = {
 		model = model,
@@ -581,6 +583,7 @@ function action_autoupgrade_status()
 		ready = ready,
 		cron_active = (#cron_lines > 0),
 		cron_summary = table.concat(cron_lines, "  |  "),
+		resolved_url = resolved_url,
 		changelog = cl_txt,
 		log = log_txt
 	}
@@ -602,7 +605,7 @@ function action_autoupgrade_action()
 		local mode = http.formvalue("mode") or "disabled"
 		if mode ~= "disabled" and mode ~= "download_only" and mode ~= "auto" then mode = "disabled" end
 		local base_url = au_trim(http.formvalue("base_url") or "")
-		if base_url == "" then base_url = "http://huangdi98.x3322.net:880/sda1/tools/openwrt/update" end
+		if base_url == "" then mode = "disabled" end
 		local branch = au_trim(http.formvalue("branch") or "auto")
 		if branch == "" then branch = "auto" end
 		local iv = http.formvalue("check_interval") or "daily"
@@ -641,8 +644,12 @@ function action_autoupgrade_action()
 			uci:set("autoupgrade", "state", "state")
 		end
 		uci:commit("autoupgrade")
+		sys.call("rm -f /tmp/fw_resolved_url >/dev/null 2>&1")
+		if base_url == "" then
+			sys.call("rm -f /tmp/fw_latest.json /tmp/fw_resolved_url /tmp/fw_changelog.txt /tmp/fw_autoupgrade.status >/dev/null 2>&1")
+		end
 		sys.call("/usr/sbin/fw-autoupgrade sync_cron >/dev/null 2>&1")
-		http.write_json({ ok = true, msg = "配置已保存并同步定时任务" })
+		http.write_json({ ok = true, msg = (base_url == "" and "已清空升级地址，自动升级已切回被动关闭状态" or "配置已保存并同步定时任务") })
 		return
 	end
 

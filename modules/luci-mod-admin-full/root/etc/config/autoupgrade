@@ -1,7 +1,7 @@
 
 config autoupgrade 'main'
 	option mode 'disabled'
-	option base_url 'http://huangdi98.x3322.net:880/sda1/tools/openwrt/update'
+	option base_url ''
 	option branch 'auto'
 	option check_interval 'daily'
 	option check_weekday '0'
