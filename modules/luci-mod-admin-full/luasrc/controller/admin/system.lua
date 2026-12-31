@@ -526,7 +526,42 @@ function action_autoupgrade_status()
 		branch = rel:match("DISTRIB_RELEASE=['\"]?(%d+%.%d+)") or "19.07"
 	end
 	local kernel_ver = au_trim(sys.exec("uname -r") or "")
-	local local_build_time = au_trim(au_readfile("/etc/fw_build_time") or "")
+	local st_kv = au_parse_kv(au_readfile("/tmp/fw_autoupgrade.status"))
+	local rd_kv = au_parse_kv(au_readfile("/tmp/autoupgrade.ready"))
+	local remote = nil
+	local rraw = au_readfile("/tmp/fw_latest.json")
+	if rraw and #rraw > 2 then
+		remote = jsonc.parse(rraw)
+	end
+	local versions = {}
+	local vraw = au_readfile("/tmp/fw_versions.json")
+	if vraw and #vraw > 2 then
+		local vp = jsonc.parse(vraw)
+		if type(vp) == "table" then versions = vp end
+	end
+
+	local last_md5 = uci:get("autoupgrade", "state", "last_md5") or ""
+	local last_sha = uci:get("autoupgrade", "state", "last_sha256") or ""
+	local local_build_time = au_trim(au_readfile("/rom/etc/fw_build_time") or "")
+	if local_build_time == "" then
+		local_build_time = au_trim(au_readfile("/etc/fw_build_time") or "")
+	end
+	if local_build_time == "" then
+		local_build_time = au_trim(uci:get("autoupgrade", "state", "last_build_time") or "")
+	end
+	if local_build_time == "" and (last_sha ~= "" or last_md5 ~= "") then
+		if remote and ((last_sha ~= "" and remote.sha256 == last_sha) or (last_md5 ~= "" and remote.md5 == last_md5)) then
+			local_build_time = au_trim(remote.build_time or "")
+		end
+		if local_build_time == "" then
+			for _, v in ipairs(versions) do
+				if (last_sha ~= "" and v.sha256 == last_sha) or (last_md5 ~= "" and v.md5 == last_md5) then
+					local_build_time = au_trim(v.build_time or "")
+					if local_build_time ~= "" then break end
+				end
+			end
+		end
+	end
 	if local_build_time == "" then
 		local st_rom = fs.stat("/rom/usr/lib/opkg/status") or fs.stat("/rom/etc/openwrt_release")
 		if st_rom and st_rom.mtime and st_rom.mtime > 946684800 then
@@ -535,18 +570,30 @@ function action_autoupgrade_status()
 			local_build_time = au_trim(sys.exec("uname -v") or "")
 		end
 	end
+	local local_build_id = au_trim(au_readfile("/rom/etc/fw_build_id") or "")
+	if local_build_id == "" then
+		local_build_id = au_trim(au_readfile("/etc/fw_build_id") or "")
+	end
+	if local_build_id == "" then
+		local_build_id = au_trim(uci:get("autoupgrade", "state", "last_build_id") or "")
+	end
+	if local_build_id == "" and (last_sha ~= "" or last_md5 ~= "") then
+		if remote and ((last_sha ~= "" and remote.sha256 == last_sha) or (last_md5 ~= "" and remote.md5 == last_md5)) then
+			local_build_id = au_trim(remote.build_id or "")
+		end
+		if local_build_id == "" then
+			for _, v in ipairs(versions) do
+				if (last_sha ~= "" and v.sha256 == last_sha) or (last_md5 ~= "" and v.md5 == last_md5) then
+					local_build_id = au_trim(v.build_id or "")
+					if local_build_id ~= "" then break end
+				end
+			end
+		end
+	end
 	local kernel_build = local_build_time .. (kernel_ver ~= "" and (" (内核 " .. kernel_ver .. ")") or "")
 
 	local df_line = sys.exec("df -k /tmp 2>/dev/null | awk 'NR==2{print $2,$4}'") or ""
 	local tmp_tot, tmp_av = df_line:match("(%d+)%s+(%d+)")
-
-	local st_kv = au_parse_kv(au_readfile("/tmp/fw_autoupgrade.status"))
-	local rd_kv = au_parse_kv(au_readfile("/tmp/autoupgrade.ready"))
-	local remote = nil
-	local rraw = au_readfile("/tmp/fw_latest.json")
-	if rraw and #rraw > 2 then
-		remote = jsonc.parse(rraw)
-	end
 
 	local ready = nil
 	if rd_kv.VERSION and fs.access("/tmp/autoupgrade.bin") then
@@ -559,13 +606,6 @@ function action_autoupgrade_status()
 			size = tonumber(rd_kv.SIZE) or 0,
 			verified_at = rd_kv.VERIFIED_AT or ""
 		}
-	end
-
-	local versions = {}
-	local vraw = au_readfile("/tmp/fw_versions.json")
-	if vraw and #vraw > 2 then
-		local vp = jsonc.parse(vraw)
-		if type(vp) == "table" then versions = vp end
 	end
 
 	local cron_lines = {}
@@ -591,6 +631,7 @@ function action_autoupgrade_status()
 		branch = branch,
 		kernel_ver = kernel_ver,
 		local_build_time = local_build_time,
+		local_build_id = local_build_id,
 		kernel_build = kernel_build,
 		tmp_total_kb = tonumber(tmp_tot) or 0,
 		tmp_avail_kb = tonumber(tmp_av) or 0,

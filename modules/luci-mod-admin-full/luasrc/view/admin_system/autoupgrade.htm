@@ -44,6 +44,60 @@
 	align-items: center;
 	margin: 10px 0 14px 0;
 }
+.au-stage-box {
+	margin-top: 10px;
+	padding: 7px 10px;
+	background: #ffffff;
+	border: 1px solid #dce6f0;
+	border-radius: 4px;
+}
+.au-steps {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: nowrap;
+	overflow: hidden;
+	height: 24px;
+	line-height: 24px;
+}
+.au-step {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 1px 8px;
+	border-radius: 3px;
+	font-size: 12px;
+	line-height: 18px;
+	white-space: nowrap;
+	border: 1px solid #dee2e6;
+	background: #f1f3f5;
+	color: #495057;
+}
+.au-step-k { color: #555; font-weight: normal; }
+.au-step-v { font-weight: 600; }
+.au-step.st-run  { background: #e7f1ff; border-color: #9ec5fe; color: #0b5ed7; }
+.au-step.st-run .au-step-k { color: #0b5ed7; }
+.au-step.st-ok   { background: #e6f6ec; border-color: #a3cfbb; color: #1a7f37; }
+.au-step.st-ok .au-step-k { color: #1a7f37; }
+.au-step.st-warn { background: #fff3cd; border-color: #ffe69c; color: #856404; }
+.au-step.st-warn .au-step-k { color: #856404; }
+.au-step.st-err  { background: #fdecec; border-color: #f1aeb5; color: #c92a2a; }
+.au-step.st-err .au-step-k { color: #c92a2a; }
+.au-step-arrow { color: #adb5bd; font-weight: 600; flex: 0 0 auto; }
+.au-stage-msg {
+	margin-top: 5px;
+	height: 20px;
+	line-height: 20px;
+	font-size: 12px;
+	color: #495057;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.au-stage-msg.st-run  { color: #0b5ed7; }
+.au-stage-msg.st-ok   { color: #1a7f37; }
+.au-stage-msg.st-warn { color: #856404; }
+.au-stage-msg.st-err  { color: #c92a2a; font-weight: 600; }
 .au-pre {
 	background: #1e242b;
 	color: #dbe4ee;
@@ -124,21 +178,28 @@
 				<h4><%:本机信息%></h4>
 				<div class="au-kv"><span class="k">当前模式：</span><span class="v" id="au_local_mode"><span class="au-badge au-b-gray">关闭</span></span></div>
 				<div class="au-kv"><span class="k">机型标识：</span><span class="v"><code id="au_board">-</code> &nbsp;分支 <code id="au_branch">-</code> <span id="au_model" style="color:#666;margin-left:4px;"></span></span></div>
-				<div class="au-kv"><span class="k">构建日期：</span><span class="v"><strong id="au_local_date" style="color:#0b5ed7;font-size:14px;">-</strong> <span id="au_kernel_ver" style="color:#666;"></span></span></div>
+				<div class="au-kv"><span class="k">构建日期：</span><span class="v"><strong id="au_local_date" style="color:#0b5ed7;font-size:14px;">-</strong> <span id="au_kernel_ver" style="color:#666;"></span> <code id="au_local_bid" style="display:none;margin-left:4px;font-size:11px;color:#495057;" title="本机固件特征值 (Build ID)"></code></span></div>
 				<div class="au-kv"><span class="k">/tmp 空间：</span><span class="v" id="au_tmp">-</span></div>
 				<div class="au-kv"><span class="k">定时任务：</span><span class="v" id="au_cron">-</span></div>
 			</div>
 			<div class="au-card">
-				<h4 style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-					<span><%:云端固件与版本选择（支持升/降级）%></span>
-					<span id="au_prog_txt" style="color:#0b5ed7;font-size:13px;font-weight:600;white-space:nowrap;"></span>
-				</h4>
+				<h4><%:云端固件与版本选择（支持升/降级）%></h4>
 				<div class="au-kv"><span class="k">选择版本：</span><span class="v"><select class="cbi-input-select" id="au_ver_select" style="width:auto;min-width:220px;max-width:100%;" onchange="auOnVersionChange()"><option value="">尚未探测到版本</option></select></span></div>
-				<div class="au-actions" style="margin:12px 0 0 0;">
+				<div class="au-actions" style="margin:10px 0 0 0;">
 					<input type="button" class="cbi-button cbi-button-apply" id="btn_au_check" value="立即检查更新" onclick="auDoAction('check')" />
 					<input type="button" class="cbi-button cbi-button-action" id="btn_au_dl" value="下载并校验到 /tmp" onclick="auDoAction('download')" />
 					<input type="button" class="cbi-button cbi-button-reset" id="btn_au_flash" value="立即刷写所选固件" onclick="auConfirmFlash()" disabled="disabled" />
 					<input type="button" class="cbi-button" id="btn_au_clean" value="清理 /tmp 缓存" onclick="auDoAction('clean')" />
+				</div>
+				<div class="au-stage-box">
+					<div class="au-steps">
+						<span id="au_st_dl" class="au-step"><span class="au-step-k">下载</span><span class="au-step-v" id="au_st_dl_v">待下载</span></span>
+						<span class="au-step-arrow">→</span>
+						<span id="au_st_vf" class="au-step"><span class="au-step-k">校验</span><span class="au-step-v" id="au_st_vf_v">未校验</span></span>
+						<span class="au-step-arrow">→</span>
+						<span id="au_st_fl" class="au-step"><span class="au-step-k">刷写</span><span class="au-step-v" id="au_st_fl_v">未就绪</span></span>
+					</div>
+					<div id="au_stage_msg" class="au-stage-msg" title="">等待操作</div>
 				</div>
 			</div>
 		</div>
@@ -275,6 +336,8 @@ var auVersions = [];
 var auSelectedDir = '';
 var auVerSig = '';
 var auChangelogCache = {};
+var auFlashing = false;
+var auDlPendingUntil = 0;
 
 function pad2(n) { return (n < 10 ? '0' : '') + n; }
 
@@ -342,6 +405,109 @@ function escHtml(s) {
 	return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+function setStageUI(dlCls, dlTxt, vfCls, vfTxt, flCls, flTxt, msgCls, msgTxt) {
+	var eDl = document.getElementById('au_st_dl');
+	var eDlV = document.getElementById('au_st_dl_v');
+	var eVf = document.getElementById('au_st_vf');
+	var eVfV = document.getElementById('au_st_vf_v');
+	var eFl = document.getElementById('au_st_fl');
+	var eFlV = document.getElementById('au_st_fl_v');
+	var eMsg = document.getElementById('au_stage_msg');
+	if (eDl) eDl.className = 'au-step' + (dlCls ? (' ' + dlCls) : '');
+	if (eDlV) eDlV.textContent = dlTxt || '-';
+	if (eVf) eVf.className = 'au-step' + (vfCls ? (' ' + vfCls) : '');
+	if (eVfV) eVfV.textContent = vfTxt || '-';
+	if (eFl) eFl.className = 'au-step' + (flCls ? (' ' + flCls) : '');
+	if (eFlV) eFlV.textContent = flTxt || '-';
+	if (eMsg) {
+		eMsg.className = 'au-stage-msg' + (msgCls ? (' ' + msgCls) : '');
+		eMsg.textContent = msgTxt || '';
+		eMsg.title = msgTxt || '';
+	}
+}
+
+function renderPipeline(d) {
+	if (!d) return;
+	var st = d.run_state || '';
+	var rm = d.run_msg || '';
+	var hasReady = !!(d.ready && d.ready.version);
+	var sel = getSelectedVersionObj();
+	var readyMatch = false;
+	if (hasReady) {
+		if (!sel) readyMatch = true;
+		else if (sel.sha256 && d.ready.sha256) readyMatch = (sel.sha256.toLowerCase() === d.ready.sha256.toLowerCase());
+		else if (sel.md5 && d.ready.md5) readyMatch = (sel.md5.toLowerCase() === d.ready.md5.toLowerCase());
+		else if (sel.dir && d.ready.dir) readyMatch = (sel.dir === d.ready.dir);
+		else readyMatch = true;
+	}
+
+	if (st === 'downloading' || st === 'verifying' || st === 'error' || st === 'flashing') {
+		auDlPendingUntil = 0;
+	}
+
+	if (st === 'flashing' || auFlashing) {
+		auFlashing = true;
+		setStageUI('st-ok', '已完成', 'st-ok', '已通过 ✓', 'st-run', '刷写中...', 'st-warn', rm || '正在刷写固件，路由器即将重启，请勿断电！');
+		return;
+	}
+
+	if (auDlPendingUntil && Date.now() < auDlPendingUntil) {
+		setStageUI('st-run', '下载中 0%', '', '等待校验', '', '未就绪', 'st-run', '正在启动下载所选固件到 /tmp ...');
+		return;
+	}
+
+	if (st === 'downloading') {
+		var pct = (d.dl_tot > 0) ? Math.min(100, Math.round((d.dl_cur * 100) / d.dl_tot)) : 0;
+		var detail = (rm || '正在下载固件到 /tmp ...') + (d.dl_tot > 0 ? (' (' + fmtMB(d.dl_cur) + ' / ' + fmtMB(d.dl_tot) + '，' + pct + '%)') : '');
+		setStageUI('st-run', '下载中 ' + pct + '%', '', '等待校验', '', '未就绪', 'st-run', detail);
+		return;
+	}
+
+	if (st === 'verifying') {
+		setStageUI('st-ok', '已完成 100%', 'st-run', '校验中...', '', '未就绪', 'st-run', rm || '下载完成，正在校验 MD5 / SHA256 与固件完整性...');
+		return;
+	}
+
+	if (st === 'error') {
+		if (rm.indexOf('刷前') >= 0 || rm.indexOf('刷写') >= 0) {
+			var vfFailed = (rm.indexOf('校验') >= 0 || rm.indexOf('验证') >= 0 || rm.indexOf('机型') >= 0);
+			setStageUI(hasReady ? 'st-ok' : 'st-err', hasReady ? '已完成' : '异常', vfFailed ? 'st-err' : (hasReady ? 'st-ok' : ''), vfFailed ? '校验失败 ✗' : (hasReady ? '已通过 ✓' : '未校验'), 'st-err', '刷写中止', 'st-err', rm);
+		} else if (rm.indexOf('校验') >= 0 || rm.indexOf('MD5') >= 0 || rm.indexOf('SHA256') >= 0 || rm.indexOf('大小') >= 0 || rm.indexOf('兼容性') >= 0 || rm.indexOf('验证') >= 0) {
+			setStageUI('st-ok', '已完成', 'st-err', '校验失败 ✗', '', '未就绪', 'st-err', rm);
+		} else if (rm.indexOf('下载') >= 0 || rm.indexOf('空间') >= 0 || rm.indexOf('目录名') >= 0 || rm.indexOf('机型') >= 0) {
+			setStageUI('st-err', '下载失败', '', '未校验', '', '未就绪', 'st-err', rm);
+		} else if (hasReady && readyMatch) {
+			setStageUI('st-ok', '已完成', 'st-ok', '已通过 ✓', 'st-run', '可刷写', 'st-err', rm);
+		} else {
+			setStageUI('', '待下载', '', '未校验', '', '未就绪', 'st-err', rm || '操作失败，请查看运行日志');
+		}
+		return;
+	}
+
+	if (hasReady) {
+		var rver = d.ready.build_time || d.ready.version;
+		if (readyMatch) {
+			var okMsg = (st === 'checking') ? (rm || '正在检查云端更新...') : ('已下载校验通过 (' + rver + ')，可点击「立即刷写所选固件」');
+			setStageUI('st-ok', '已完成', 'st-ok', '已通过 ✓', 'st-run', '可刷写', (st === 'checking') ? 'st-run' : 'st-ok', okMsg);
+		} else {
+			setStageUI('st-warn', '已缓存他版', 'st-warn', '版本不符', '', '需重下载', 'st-warn', '本地缓存为 ' + rver + '，与所选版本不一致，请重新下载校验');
+		}
+		return;
+	}
+
+	if (st === 'checking') {
+		setStageUI('', '待下载', '', '未校验', '', '未就绪', 'st-run', rm || '正在检查云端更新...');
+	} else if (st === 'unconfigured') {
+		setStageUI('', '待下载', '', '未校验', '', '未就绪', 'st-warn', rm || '未配置更新库地址，请先在下方填写并保存');
+	} else if (st === 'update_available') {
+		setStageUI('', '待下载', '', '未校验', '', '未就绪', 'st-run', '发现新版本，可点击「下载并校验到 /tmp」');
+	} else if (st === 'up_to_date') {
+		setStageUI('', '待下载', '', '未校验', '', '未就绪', 'st-ok', '当前已是最新版本（如需降级/重刷可直接选择版本下载）');
+	} else {
+		setStageUI('', '待下载', '', '未校验', '', '未就绪', '', '等待操作');
+	}
+}
+
 function renderHashCompare(elId, remoteVal, localVal, hasLocalFile) {
 	var el = document.getElementById(elId);
 	if (!el) return;
@@ -373,6 +539,7 @@ function renderSelectedVersion() {
 	var v = getSelectedVersionObj();
 	var hasReady = !!(d.ready && d.ready.version);
 	renderHashCompare('au_cmp_sha256', v ? v.sha256 : '', hasReady ? d.ready.sha256 : '', hasReady);
+	renderPipeline(d);
 
 	var flashBtn = document.getElementById('btn_au_flash');
 	if (hasReady) {
@@ -445,6 +612,11 @@ function renderStatus(d) {
 	document.getElementById('au_branch').textContent = d.branch || '-';
 	document.getElementById('au_local_date').textContent = d.local_build_time || '-';
 	document.getElementById('au_kernel_ver').textContent = d.kernel_ver ? ('(内核 ' + d.kernel_ver + ')') : '';
+	var bidEl = document.getElementById('au_local_bid');
+	if (bidEl) {
+		if (d.local_build_id) { bidEl.textContent = d.local_build_id; bidEl.style.display = 'inline'; }
+		else { bidEl.textContent = ''; bidEl.style.display = 'none'; }
+	}
 
 	var curMode = (d.cfg && d.cfg.mode) ? d.cfg.mode : 'disabled';
 	var lmEl = document.getElementById('au_local_mode');
@@ -457,7 +629,6 @@ function renderStatus(d) {
 		? '<span class="au-badge au-b-green">已启用</span> <code>' + d.cron_summary + '</code>'
 		: '<span class="au-badge au-b-gray">未启用定时任务</span>';
 
-	var st = d.run_state || '';
 	var hasUrl = !!(d.cfg && d.cfg.base_url && d.cfg.base_url.trim());
 
 	// Populate version selector dropdown (preserving user selection across polls)
@@ -505,16 +676,6 @@ function renderStatus(d) {
 	document.getElementById('btn_au_check').disabled = !hasUrl;
 	document.getElementById('btn_au_dl').disabled = !hasUrl;
 
-	var pt = document.getElementById('au_prog_txt');
-	if (pt) {
-		if ((st === 'downloading' || st === 'verifying') && d.dl_tot > 0) {
-			var pct = Math.min(100, Math.round((d.dl_cur * 100) / d.dl_tot));
-			pt.textContent = pct + '%';
-		} else {
-			pt.textContent = '';
-		}
-	}
-
 	document.getElementById('au_log').textContent = (d.log && d.log.length > 0) ? d.log : '暂无日志';
 
 	if (!auInited && d.cfg) {
@@ -539,8 +700,11 @@ function auPoll() {
 	var x = new XMLHttpRequest();
 	x.open('GET', auStatusUrl + '?_=' + Date.now(), true);
 	x.onreadystatechange = function() {
-		if (x.readyState === 4 && x.status === 200) {
+		if (x.readyState !== 4) return;
+		if (x.status === 200) {
 			try { renderStatus(JSON.parse(x.responseText)); } catch(e) {}
+		} else if (auFlashing) {
+			setStageUI('st-ok', '已完成', 'st-ok', '已通过 ✓', 'st-run', '重启中...', 'st-warn', '固件正在写入并重启路由器，请稍候并切勿断电...');
 		}
 	};
 	x.send(null);
@@ -561,13 +725,27 @@ function auPost(params, cb) {
 
 function auDoAction(act) {
 	var extra = '';
-	if (act === 'download' && auSelectedDir) {
-		extra = '&dir=' + encodeURIComponent(auSelectedDir);
-		var pt = document.getElementById('au_prog_txt');
-		if (pt) pt.textContent = '0%';
+	if (act === 'download') {
+		if (auSelectedDir) extra = '&dir=' + encodeURIComponent(auSelectedDir);
+		auDlPendingUntil = Date.now() + 4000;
+		setStageUI('st-run', '下载中 0%', '', '等待校验', '', '未就绪', 'st-run', '正在启动下载所选固件到 /tmp ...');
+	} else if (act === 'check') {
+		var eMsg = document.getElementById('au_stage_msg');
+		if (eMsg) { eMsg.className = 'au-stage-msg st-run'; eMsg.textContent = '正在检查云端更新...'; eMsg.title = eMsg.textContent; }
+	} else if (act === 'clean') {
+		auFlashing = false;
+		auDlPendingUntil = 0;
+		setStageUI('', '待下载', '', '未校验', '', '未就绪', '', '正在清理 /tmp 缓存...');
+	} else if (act === 'flash') {
+		auFlashing = true;
+		setStageUI('st-ok', '已完成', 'st-ok', '已通过 ✓', 'st-run', '刷写中...', 'st-warn', '正在启动刷写流程，路由器即将重启，请勿断电！');
 	}
 	auPost('act=' + encodeURIComponent(act) + extra, function(ok, r) {
-		if (!ok && r && r.error) alert(r.error);
+		if (!ok) {
+			if (act === 'download') auDlPendingUntil = 0;
+			if (act === 'flash') auFlashing = false;
+			if (r && r.error) alert(r.error);
+		}
 		setTimeout(auPoll, 500);
 	});
 }

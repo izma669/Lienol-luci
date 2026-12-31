@@ -158,8 +158,18 @@ board_matches() {
 }
 
 get_local_build_time() {
+	if [ -s /rom/etc/fw_build_time ]; then
+		cat /rom/etc/fw_build_time 2>/dev/null | tr -d '\r\n'
+		return
+	fi
 	if [ -s /etc/fw_build_time ]; then
 		cat /etc/fw_build_time 2>/dev/null | tr -d '\r\n'
+		return
+	fi
+	local lb
+	lb="$(uci_get state.last_build_time '')"
+	if [ -n "$lb" ]; then
+		printf '%s' "$lb"
 		return
 	fi
 	lua -e '
@@ -171,17 +181,50 @@ get_local_build_time() {
 	' 2>/dev/null
 }
 
+get_local_build_id() {
+	if [ -s /rom/etc/fw_build_id ]; then
+		cat /rom/etc/fw_build_id 2>/dev/null | tr -d '\r\n'
+		return
+	fi
+	if [ -s /etc/fw_build_id ]; then
+		cat /etc/fw_build_id 2>/dev/null | tr -d '\r\n'
+		return
+	fi
+	uci_get state.last_build_id ''
+}
+
 is_already_installed() {
-	local r_md5 r_sha r_ver r_btime l_md5 l_sha l_ver l_btime
+	local r_md5 r_sha r_ver r_btime r_bid l_md5 l_sha l_ver l_btime l_bid rom_bid
 	r_md5="$(json_val "$LATEST_JSON" md5)"
 	r_sha="$(json_val "$LATEST_JSON" sha256)"
 	r_ver="$(json_val "$LATEST_JSON" version)"
 	r_btime="$(json_val "$LATEST_JSON" build_time)"
+	r_bid="$(json_val "$LATEST_JSON" build_id)"
 	l_md5="$(uci_get state.last_md5 '')"
 	l_sha="$(uci_get state.last_sha256 '')"
 	l_ver="$(uci_get state.last_version '')"
 	l_btime="$(get_local_build_time)"
-	# Primary check: compare cloud build_time vs local firmware build_time
+	rom_bid="$(cat /rom/etc/fw_build_id 2>/dev/null | tr -d '\r\n')"
+	l_bid="$(get_local_build_id)"
+
+	# Primary authoritative check: immutable ROM build_id vs cloud build_id
+	if [ -n "$r_bid" ] && [ -n "$rom_bid" ]; then
+		if [ "$r_bid" = "$rom_bid" ]; then
+			return 0
+		fi
+		# Different build_id: only treat as up-to-date if local ROM is strictly newer
+		if [ -n "$r_btime" ] && [ -n "$l_btime" ]; then
+			if awk -v r="$r_btime" -v l="$l_btime" 'BEGIN { exit (r < l ? 0 : 1) }'; then
+				return 0
+			fi
+		fi
+		return 1
+	fi
+
+	# Fallback for legacy firmwares / cloud manifests without build_id
+	if [ -n "$r_bid" ] && [ -n "$l_bid" ] && [ "$r_bid" = "$l_bid" ]; then
+		return 0
+	fi
 	if [ -n "$r_btime" ] && [ -n "$l_btime" ]; then
 		if awk -v r="$r_btime" -v l="$l_btime" 'BEGIN { exit (r <= l ? 0 : 1) }'; then
 			return 0
@@ -505,11 +548,12 @@ do_download() {
 		return 1
 	fi
 
-	local board r_ver r_btime r_file r_url r_size r_md5 r_sha
+	local board r_ver r_btime r_bid r_file r_url r_size r_md5 r_sha
 	board="$(get_board_slug)"
 	r_ver="$(json_val "$meta_file" version)"
 	r_btime="$(json_val "$meta_file" build_time)"
 	[ -n "$r_btime" ] || r_btime="$(json_val "$meta_file" date)"
+	r_bid="$(json_val "$meta_file" build_id)"
 	r_file="$(json_val "$meta_file" file)"
 	r_size="$(json_val "$meta_file" size)"
 	r_md5="$(json_val "$meta_file" md5)"
@@ -635,6 +679,7 @@ do_download() {
 	cat > "$READY_FILE" <<-REOF
 		VERSION=$r_ver
 		BUILD_TIME=$r_btime
+		BUILD_ID=$r_bid
 		DIR=${target_dir:-latest}
 		MD5=$actual_md5
 		SHA256=$actual_sha
@@ -656,9 +701,10 @@ do_flash() {
 		return 1
 	fi
 
-	local r_ver r_btime r_md5 r_sha r_board local_slug
+	local r_ver r_btime r_bid r_md5 r_sha r_board local_slug
 	r_ver="$(sed -n 's/^VERSION=//p' "$READY_FILE" 2>/dev/null)"
 	r_btime="$(sed -n 's/^BUILD_TIME=//p' "$READY_FILE" 2>/dev/null)"
+	r_bid="$(sed -n 's/^BUILD_ID=//p' "$READY_FILE" 2>/dev/null)"
 	r_md5="$(sed -n 's/^MD5=//p' "$READY_FILE" 2>/dev/null)"
 	r_sha="$(sed -n 's/^SHA256=//p' "$READY_FILE" 2>/dev/null)"
 	r_board="$(sed -n 's/^BOARD=//p' "$READY_FILE" 2>/dev/null)"
@@ -700,6 +746,8 @@ do_flash() {
 	uci set autoupgrade.state.last_version="$r_ver"
 	uci set autoupgrade.state.last_md5="$r_md5"
 	uci set autoupgrade.state.last_sha256="$r_sha"
+	[ -n "$r_btime" ] && uci set autoupgrade.state.last_build_time="$r_btime"
+	[ -n "$r_bid" ] && uci set autoupgrade.state.last_build_id="$r_bid"
 	uci commit autoupgrade 2>/dev/null
 	sync
 
