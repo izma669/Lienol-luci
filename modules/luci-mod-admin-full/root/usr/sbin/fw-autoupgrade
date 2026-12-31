@@ -694,6 +694,7 @@ do_download() {
 }
 
 do_flash() {
+	local keep_override="$1"
 	ensure_uci_sections
 	if [ ! -f "$IMG_FILE" ] || [ ! -f "$READY_FILE" ]; then
 		log_msg "刷写中止：/tmp 中没有已校验就绪的固件"
@@ -752,7 +753,11 @@ do_flash() {
 	sync
 
 	local keep_cfg keep_opt
-	keep_cfg="$(uci_get main.keep_config 1)"
+	if [ "$keep_override" = "0" ] || [ "$keep_override" = "1" ]; then
+		keep_cfg="$keep_override"
+	else
+		keep_cfg="$(uci_get main.keep_config 1)"
+	fi
 	if [ "$keep_cfg" = "0" ]; then
 		keep_opt="-n"
 		log_msg "即将执行刷写（不保留配置）：${r_btime:-$r_ver} (MD5=$r_md5)"
@@ -901,7 +906,7 @@ case "$1" in
 		;;
 	flash)
 		acquire_lock || { echo "busy"; exit 0; }
-		do_flash
+		do_flash "$2"
 		;;
 	sync_cron)
 		do_sync_cron

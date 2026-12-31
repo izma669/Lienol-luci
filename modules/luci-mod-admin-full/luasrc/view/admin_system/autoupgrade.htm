@@ -190,6 +190,7 @@
 					<input type="button" class="cbi-button cbi-button-action" id="btn_au_dl" value="下载并校验到 /tmp" onclick="auDoAction('download')" />
 					<input type="button" class="cbi-button cbi-button-reset" id="btn_au_flash" value="立即刷写所选固件" onclick="auConfirmFlash()" disabled="disabled" />
 					<input type="button" class="cbi-button" id="btn_au_clean" value="清理 /tmp 缓存" onclick="auDoAction('clean')" />
+					<label id="lbl_au_nokeep" style="display:inline-flex;align-items:center;gap:4px;margin-left:4px;white-space:nowrap;cursor:pointer;font-size:12px;color:#495057;" title="勾选后本次刷写不保留设置（恢复出厂）；每次手动刷写前会自动备份当前配置到本地"><input type="checkbox" id="au_flash_nokeep" onchange="auOnNoKeepToggle()" /> <span>不保存设置</span></label>
 				</div>
 				<div class="au-stage-box">
 					<div class="au-steps">
@@ -327,6 +328,7 @@
 var auStatusUrl = '<%=url("admin/system/flashops/autoupgrade_status")%>';
 var auActionUrl = '<%=url("admin/system/flashops/autoupgrade_action")%>';
 var auChangelogUrl = '<%=url("admin/system/flashops/autoupgrade_changelog")%>';
+var auBackupUrl = '<%=url("admin/system/flashops/autoupgrade_backup")%>';
 var auToken = '<%=token%>';
 var auInited = false;
 var auReadyVer = '';
@@ -337,6 +339,7 @@ var auSelectedDir = '';
 var auVerSig = '';
 var auChangelogCache = {};
 var auFlashing = false;
+var auBackingUp = false;
 var auDlPendingUntil = 0;
 
 function pad2(n) { return (n < 10 ? '0' : '') + n; }
@@ -445,6 +448,7 @@ function renderPipeline(d) {
 		auDlPendingUntil = 0;
 	}
 
+	if (auBackingUp) return;
 	if (st === 'flashing' || auFlashing) {
 		auFlashing = true;
 		setStageUI('st-ok', '已完成', 'st-ok', '已通过 ✓', 'st-run', '刷写中...', 'st-warn', rm || '正在刷写固件，路由器即将重启，请勿断电！');
@@ -692,6 +696,8 @@ function renderStatus(d) {
 		document.getElementById('au_flash_hour').value = String(d.cfg.flash_hour || '4');
 		document.getElementById('au_flash_minute').value = String(Math.floor((Number(d.cfg.flash_minute) || 30) / 5) * 5);
 		document.getElementById('au_keep_config').checked = (d.cfg.keep_config !== '0');
+		var nk = document.getElementById('au_flash_nokeep');
+		if (nk) { nk.checked = (d.cfg.keep_config === '0'); auOnNoKeepToggle(); }
 		auToggleFields();
 	}
 }
@@ -750,6 +756,81 @@ function auDoAction(act) {
 	});
 }
 
+function auOnNoKeepToggle() {
+	var nk = document.getElementById('au_flash_nokeep');
+	var lb = document.getElementById('lbl_au_nokeep');
+	if (!nk || !lb) return;
+	lb.style.color = nk.checked ? '#c92a2a' : '#495057';
+	lb.style.fontWeight = nk.checked ? '600' : 'normal';
+}
+
+function auBuildBackupFilename() {
+	var host = (auLastData && auLastData.hostname) ? auLastData.hostname : 'openwrt';
+	host = host.replace(/[^A-Za-z0-9._-]/g, '_') || 'openwrt';
+	var dt = new Date();
+	return host + '-' + dt.getFullYear() + pad2(dt.getMonth() + 1) + pad2(dt.getDate())
+		+ '-' + pad2(dt.getHours()) + pad2(dt.getMinutes()) + pad2(dt.getSeconds()) + '.tar.gz';
+}
+
+function auStartFlash(keepConfig) {
+	auBackingUp = false;
+	auFlashing = true;
+	setStageUI('st-ok', '已完成', 'st-ok', '已通过 ✓', 'st-run', '刷写中...', 'st-warn', '正在启动刷写流程，路由器即将重启，请勿断电！');
+	auPost('act=flash&keep_config=' + (keepConfig ? '1' : '0'), function(ok, r) {
+		if (!ok) {
+			auFlashing = false;
+			var fb = document.getElementById('btn_au_flash');
+			if (fb) fb.disabled = !auReadyVer;
+			if (r && r.error) alert(r.error);
+		}
+		setTimeout(auPoll, 500);
+	});
+}
+
+function auDownloadBackupThenFlash(keepConfig) {
+	auBackingUp = true;
+	var fb = document.getElementById('btn_au_flash');
+	if (fb) fb.disabled = true;
+	setStageUI('st-ok', '已完成', 'st-ok', '已通过 ✓', 'st-run', '备份配置中...', 'st-run', '正在下载当前路由器配置备份到本地，完成后自动开始刷写...');
+	var x = new XMLHttpRequest();
+	x.open('POST', auBackupUrl, true);
+	x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+	x.responseType = 'blob';
+	x.onreadystatechange = function() {
+		if (x.readyState !== 4) return;
+		if (x.status === 200 && x.response && x.response.size > 0) {
+			var fname = x.getResponseHeader('X-Backup-Filename') || '';
+			if (!fname) {
+				var cd = x.getResponseHeader('Content-Disposition') || '';
+				var m = cd.match(/filename="?([^";]+)"?/i);
+				if (m && m[1]) fname = m[1];
+			}
+			if (!fname) fname = auBuildBackupFilename();
+			try {
+				var url = window.URL.createObjectURL(x.response);
+				var a = document.createElement('a');
+				a.href = url;
+				a.download = fname;
+				document.body.appendChild(a);
+				a.click();
+				document.body.removeChild(a);
+				setTimeout(function() { window.URL.revokeObjectURL(url); }, 10000);
+			} catch(e) {}
+			setStageUI('st-ok', '已完成', 'st-ok', '已通过 ✓', 'st-run', '准备刷写...', 'st-warn', '配置备份已下载 (' + fname + ')，即将开始刷写，请勿断电！');
+			setTimeout(function() { auStartFlash(keepConfig); }, 800);
+		} else {
+			if (fb) fb.disabled = !auReadyVer;
+			if (window.confirm('当前配置备份下载失败（HTTP ' + x.status + '），是否仍要继续刷写？')) {
+				auStartFlash(keepConfig);
+			} else {
+				auBackingUp = false;
+				auPoll();
+			}
+		}
+	};
+	x.send('token=' + encodeURIComponent(auToken));
+}
+
 function auConfirmFlash() {
 	if (!auReadyVer) return;
 	var sel = getSelectedVersionObj();
@@ -757,15 +838,17 @@ function auConfirmFlash() {
 		alert('当前 /tmp 中缓存的固件是 ' + auReadyVer + '，与下拉框选中的版本 (' + (sel.build_time || sel.dir) + ') 不一致！\n请先点击「下载并校验到 /tmp」下载所选版本后再刷写。');
 		return;
 	}
-	var keep = document.getElementById('au_keep_config').checked;
+	var nkEl = document.getElementById('au_flash_nokeep');
+	var keep = nkEl ? !nkEl.checked : document.getElementById('au_keep_config').checked;
 	var isDowngrade = (auLastData && auLastData.local_build_time && /^\d{4}-\d{2}-\d{2}/.test(auLastData.local_build_time) && auReadyVer < auLastData.local_build_time);
 	var tip = (isDowngrade ? '【注意：本次为降级刷写，目标固件构建日期早于当前系统】\n\n' : '')
 		+ '确认立即刷写已校验通过的固件 ' + auReadyVer + '？\n'
 		+ 'MD5: ' + auReadyMd5 + '\n'
-		+ '配置策略: ' + (keep ? '保留当前配置' : '不保留配置（恢复出厂）') + '\n\n'
+		+ '配置策略: ' + (keep ? '保留当前配置' : '【不保存设置（恢复出厂设置）】') + '\n'
+		+ '刷前备份: 将先自动下载当前配置到本地 (' + auBuildBackupFilename() + ')\n\n'
 		+ '刷写期间路由器将自动重启，请切勿断电！';
 	if (!window.confirm(tip)) return;
-	auDoAction('flash');
+	auDownloadBackupThenFlash(keep);
 }
 
 function auSaveConfig() {

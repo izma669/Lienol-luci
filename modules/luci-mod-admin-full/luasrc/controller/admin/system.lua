@@ -41,6 +41,7 @@ function index()
 	entry({"admin", "system", "flashops", "autoupgrade_status"}, call("action_autoupgrade_status"))
 	entry({"admin", "system", "flashops", "autoupgrade_action"}, post("action_autoupgrade_action"))
 	entry({"admin", "system", "flashops", "autoupgrade_changelog"}, call("action_autoupgrade_changelog"))
+	entry({"admin", "system", "flashops", "autoupgrade_backup"}, post("action_autoupgrade_backup"))
 
 	-- call() instead of post() due to upload handling!
 	entry({"admin", "system", "flashops", "restore"}, call("action_restore"))
@@ -626,6 +627,7 @@ function action_autoupgrade_status()
 	local resolved_url = au_trim(resolved_raw:match("^([^\r\n]+)") or "")
 
 	local resp = {
+		hostname = sys.hostname() or "openwrt",
 		model = model,
 		board = board,
 		branch = branch,
@@ -734,7 +736,14 @@ function action_autoupgrade_action()
 		sys.call("/usr/sbin/fw-autoupgrade download" .. arg .. " >/dev/null 2>&1 &")
 		http.write_json({ ok = true, msg = "已开始下载所选固件至 /tmp 并校验..." })
 	elseif act == "flash" then
-		sys.call("/usr/sbin/fw-autoupgrade flash >/dev/null 2>&1 &")
+		local kc = http.formvalue("keep_config")
+		local karg = ""
+		if kc == "0" then
+			karg = " 0"
+		elseif kc == "1" then
+			karg = " 1"
+		end
+		sys.call("/usr/sbin/fw-autoupgrade flash" .. karg .. " >/dev/null 2>&1 &")
 		http.write_json({ ok = true, msg = "已触发安全刷写升级，请勿断电！" })
 	elseif act == "clean" then
 		sys.call("/usr/sbin/fw-autoupgrade clean >/dev/null 2>&1")
@@ -783,4 +792,18 @@ function action_autoupgrade_changelog()
 	end
 	local txt = sys.exec(cmd) or ""
 	http.write_json({ ok = true, dir = dir, changelog = txt })
+end
+
+function action_autoupgrade_backup()
+	local sys = require "luci.sys"
+	local http = require "luci.http"
+	local ltn12 = require "luci.ltn12"
+	local host = (sys.hostname() or "openwrt"):gsub("[^A-Za-z0-9._-]", "_")
+	if host == "" then host = "openwrt" end
+	local fname = string.format("%s-%s.tar.gz", host, os.date("%Y%m%d-%H%M%S"))
+	local reader = ltn12_popen("sysupgrade --create-backup - 2>/dev/null")
+	http.header('Content-Disposition', 'attachment; filename="' .. fname .. '"')
+	http.header('X-Backup-Filename', fname)
+	http.prepare_content("application/x-targz")
+	ltn12.pump.all(reader, http.write)
 end
