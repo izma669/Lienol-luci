@@ -44,26 +44,6 @@
 	align-items: center;
 	margin: 10px 0 14px 0;
 }
-.au-prog-wrap {
-	margin: 8px 0 0 0;
-	display: none;
-}
-.au-prog-bg {
-	width: 100%;
-	max-width: 460px;
-	height: 12px;
-	background: #e9ecef;
-	border-radius: 6px;
-	overflow: hidden;
-	display: inline-block;
-	vertical-align: middle;
-}
-.au-prog-fill {
-	height: 100%;
-	width: 0%;
-	background: #0d6efd;
-	transition: width 0.3s;
-}
 .au-pre {
 	background: #1e242b;
 	color: #dbe4ee;
@@ -88,8 +68,43 @@
 .au-time-sel {
 	width: auto !important;
 	min-width: 68px !important;
-	display: inline-block !important;
+	display: inline-block;
 }
+.au-hash-cmp {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	font-family: Consolas, Monaco, "Courier New", monospace;
+	font-size: 12px;
+	line-height: 1.5;
+	overflow-x: auto;
+}
+.au-hash-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	white-space: nowrap;
+}
+.au-hash-tag {
+	display: inline-block;
+	width: 36px;
+	flex: 0 0 36px;
+	text-align: center;
+	font-family: sans-serif;
+	font-size: 11px;
+	padding: 1px 4px;
+	border-radius: 3px;
+	background: #eef2f6;
+	color: #495057;
+	border: 1px solid #d5dee8;
+}
+.au-hash-val {
+	white-space: nowrap;
+	letter-spacing: 0.2px;
+}
+.au-hash-ok { color: #1a7f37; font-weight: 600; }
+.au-hash-bad { color: #c92a2a; font-weight: 600; }
+.au-hash-muted { color: #868e96; font-family: sans-serif; }
 </style>
 
 <h2 name="content"><%:Flash operations%></h2>
@@ -114,27 +129,22 @@
 				<div class="au-kv"><span class="k">定时任务：</span><span class="v" id="au_cron">-</span></div>
 			</div>
 			<div class="au-card">
-				<h4><%:云端固件与版本选择（支持升/降级）%></h4>
-				<div class="au-kv"><span class="k">当前状态：</span><span class="v" id="au_state_badge"><span class="au-badge au-b-gray">读取中...</span></span></div>
+				<h4 style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+					<span><%:云端固件与版本选择（支持升/降级）%></span>
+					<span id="au_prog_txt" style="color:#0b5ed7;font-size:13px;font-weight:600;white-space:nowrap;"></span>
+				</h4>
 				<div class="au-kv"><span class="k">选择版本：</span><span class="v"><select class="cbi-input-select" id="au_ver_select" style="width:auto;min-width:220px;max-width:100%;" onchange="auOnVersionChange()"><option value="">尚未探测到版本</option></select></span></div>
-				<div class="au-kv"><span class="k">机型标识：</span><span class="v" id="au_remote_hw">-</span></div>
-				<div class="au-kv"><span class="k">构建日期：</span><span class="v"><strong id="au_remote_date" style="color:#1a7f37;font-size:14px;">尚未检查</strong> <span id="au_remote_kernel" style="color:#666;"></span> <span id="au_remote_size" style="color:#555;"></span></span></div>
-				<div class="au-kv"><span class="k">云端 MD5：</span><span class="v"><code id="au_remote_md5">-</code></span></div>
-				<div class="au-kv"><span class="k">本地 /tmp：</span><span class="v" id="au_ready_info">未缓存</span></div>
-				<div class="au-kv"><span class="k">探测地址：</span><span class="v"><code id="au_resolved_url">-</code> <span id="au_last_check_wrap" style="color:#666;margin-left:6px;"></span></span></div>
-				<div id="au_prog_wrap" class="au-prog-wrap">
-					<div class="au-prog-bg"><div id="au_prog_fill" class="au-prog-fill"></div></div>
-					<span id="au_prog_txt" style="margin-left:8px;font-weight:600;color:#0b5ed7;">0%</span>
+				<div class="au-actions" style="margin:12px 0 0 0;">
+					<input type="button" class="cbi-button cbi-button-apply" id="btn_au_check" value="立即检查更新" onclick="auDoAction('check')" />
+					<input type="button" class="cbi-button cbi-button-action" id="btn_au_dl" value="下载并校验到 /tmp" onclick="auDoAction('download')" />
+					<input type="button" class="cbi-button cbi-button-reset" id="btn_au_flash" value="立即刷写所选固件" onclick="auConfirmFlash()" disabled="disabled" />
+					<input type="button" class="cbi-button" id="btn_au_clean" value="清理 /tmp 缓存" onclick="auDoAction('clean')" />
 				</div>
 			</div>
 		</div>
 
-		<div class="au-actions">
-			<input type="button" class="cbi-button cbi-button-apply" id="btn_au_check" value="立即检查更新" onclick="auDoAction('check')" />
-			<input type="button" class="cbi-button cbi-button-action" id="btn_au_dl" value="下载并校验到 /tmp" onclick="auDoAction('download')" />
-			<input type="button" class="cbi-button cbi-button-reset" id="btn_au_flash" value="立即刷写所选固件" onclick="auConfirmFlash()" disabled="disabled" />
-			<input type="button" class="cbi-button" id="btn_au_clean" value="清理 /tmp 缓存" onclick="auDoAction('clean')" />
-			<span id="au_op_msg" style="color:#0b5ed7;font-weight:600;"></span>
+		<div id="au_sha256_box" class="au-card" style="margin:0 0 12px 0;padding:10px 14px;">
+			<div class="au-kv" style="margin:0;"><span class="k">SHA256 校验：</span><span class="v" id="au_cmp_sha256">-</span></div>
 		</div>
 
 		<div id="au_cl_box" style="display:none;margin-top:8px;">
@@ -182,25 +192,32 @@
 				<div class="cbi-value-field">
 					<select class="cbi-input-select au-time-sel" id="au_check_interval" onchange="auToggleFields()">
 						<option value="daily">每天一次</option>
-						<option value="weekly">每周一次</option>
+						<option value="weekly">每周一次（按礼拜几）</option>
+						<option value="monthly">每月一次（按几号）</option>
 						<option value="every12h">每 12 小时</option>
 						<option value="every6h">每 6 小时</option>
 					</select>
-					<select class="cbi-input-select au-time-sel" id="au_check_weekday" style="display:none;">
-						<option value="0">周日</option>
-						<option value="1">周一</option>
-						<option value="2">周二</option>
-						<option value="3">周三</option>
-						<option value="4">周四</option>
-						<option value="5">周五</option>
-						<option value="6">周六</option>
-					</select>
+					<span id="wrap_check_weekday" style="display:none;">
+						<select class="cbi-input-select au-time-sel" id="au_check_weekday">
+							<option value="0">周日</option>
+							<option value="1">周一</option>
+							<option value="2">周二</option>
+							<option value="3">周三</option>
+							<option value="4">周四</option>
+							<option value="5">周五</option>
+							<option value="6">周六</option>
+						</select>
+					</span>
+					<span id="wrap_check_monthday" style="display:none;">
+						<select class="cbi-input-select au-time-sel" id="au_check_monthday"></select>
+					</span>
 					<span id="wrap_check_hour">
 						&nbsp;时间：
 						<select class="cbi-input-select au-time-sel" id="au_check_hour"></select> :
 					</span>
+					<span id="wrap_check_min_prefix" style="display:none;">&nbsp;每周期第&nbsp;</span>
 					<select class="cbi-input-select au-time-sel" id="au_check_minute"></select>
-					<div class="cbi-value-description">联网状态下按此周期检查新版本；发现新版本后自动下载到 <code>/tmp</code> 并完成 MD5/SHA256/固件完整性校验。</div>
+					<div class="cbi-value-description">联网状态下按此周期检查新版本（「每天」「按礼拜几」「按每月几号」互斥，只能选其一）；发现新版本后自动下载到 <code>/tmp</code> 并完成 MD5/SHA256/固件完整性校验。</div>
 				</div>
 			</div>
 
@@ -262,6 +279,16 @@ var auChangelogCache = {};
 function pad2(n) { return (n < 10 ? '0' : '') + n; }
 
 function fillTimeSelects() {
+	var mday = document.getElementById('au_check_monthday');
+	if (mday) {
+		mday.innerHTML = '';
+		for (var d = 1; d <= 31; d++) {
+			var od = document.createElement('option');
+			od.value = String(d);
+			od.textContent = '每月' + d + '号';
+			mday.appendChild(od);
+		}
+	}
 	var hrs = [document.getElementById('au_check_hour'), document.getElementById('au_flash_hour')];
 	var mins = [document.getElementById('au_check_minute'), document.getElementById('au_flash_minute')];
 	for (var i = 0; i < hrs.length; i++) {
@@ -290,8 +317,10 @@ function auToggleFields() {
 	var fm = document.getElementById('au_flash_mode').value;
 	document.getElementById('row_check_sched').style.display = (mode === 'disabled') ? 'none' : '';
 	document.getElementById('row_flash_sched').style.display = (mode === 'auto') ? '' : 'none';
-	document.getElementById('au_check_weekday').style.display = (iv === 'weekly') ? 'inline-block' : 'none';
-	document.getElementById('wrap_check_hour').style.display = (iv === 'daily' || iv === 'weekly') ? 'inline' : 'none';
+	document.getElementById('wrap_check_weekday').style.display = (iv === 'weekly') ? 'inline' : 'none';
+	document.getElementById('wrap_check_monthday').style.display = (iv === 'monthly') ? 'inline' : 'none';
+	document.getElementById('wrap_check_hour').style.display = (iv === 'daily' || iv === 'weekly' || iv === 'monthly') ? 'inline' : 'none';
+	document.getElementById('wrap_check_min_prefix').style.display = (iv === 'every12h' || iv === 'every6h') ? 'inline' : 'none';
 	document.getElementById('wrap_flash_time').style.display = (fm === 'scheduled') ? 'inline' : 'none';
 }
 
@@ -309,38 +338,51 @@ function getSelectedVersionObj() {
 	return (auLastData && auLastData.remote) ? auLastData.remote : null;
 }
 
+function escHtml(s) {
+	return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function renderHashCompare(elId, remoteVal, localVal, hasLocalFile) {
+	var el = document.getElementById(elId);
+	if (!el) return;
+	var r = (remoteVal || '').trim();
+	var l = (localVal || '').trim();
+	if (!r && !l) {
+		el.textContent = '-';
+		return;
+	}
+	var topHtml = '<div class="au-hash-row"><span class="au-hash-tag">云端</span><span class="au-hash-val">' + (r ? escHtml(r) : '-') + '</span></div>';
+	var botHtml = '';
+	if (!hasLocalFile) {
+		botHtml = '<div class="au-hash-row"><span class="au-hash-tag">本地</span><span class="au-hash-muted">尚未下载到 /tmp</span></div>';
+	} else if (!l) {
+		botHtml = '<div class="au-hash-row"><span class="au-hash-tag">本地</span><span class="au-hash-muted">未计算</span></div>';
+	} else if (r && r.toLowerCase() === l.toLowerCase()) {
+		botHtml = '<div class="au-hash-row"><span class="au-hash-tag">本地</span><span class="au-hash-val au-hash-ok">' + escHtml(l) + '</span> <span class="au-badge au-b-green">一致 ✓</span></div>';
+	} else if (r) {
+		botHtml = '<div class="au-hash-row"><span class="au-hash-tag">本地</span><span class="au-hash-val au-hash-bad">' + escHtml(l) + '</span> <span class="au-badge au-b-red">不一致 ✗</span></div>';
+	} else {
+		botHtml = '<div class="au-hash-row"><span class="au-hash-tag">本地</span><span class="au-hash-val">' + escHtml(l) + '</span></div>';
+	}
+	el.innerHTML = '<div class="au-hash-cmp">' + topHtml + botHtml + '</div>';
+}
+
 function renderSelectedVersion() {
 	var d = auLastData;
 	if (!d) return;
 	var v = getSelectedVersionObj();
-	var rHwEl = document.getElementById('au_remote_hw');
-	if (v && v.board) {
-		var hwHtml = '<code>' + v.board + '</code>';
-		if (v.branch) hwHtml += ' &nbsp;分支 <code>' + v.branch + '</code>';
-		if (v.board === d.board || v.board_name === d.board) {
-			hwHtml += ' <span class="au-badge au-b-green">机型匹配</span>';
-		} else {
-			hwHtml += ' <span class="au-badge au-b-red">机型不匹配</span>';
-		}
-		rHwEl.innerHTML = hwHtml;
+	var hasReady = !!(d.ready && d.ready.version);
+	renderHashCompare('au_cmp_sha256', v ? v.sha256 : '', hasReady ? d.ready.sha256 : '', hasReady);
+
+	var flashBtn = document.getElementById('btn_au_flash');
+	if (hasReady) {
+		auReadyVer = d.ready.build_time || d.ready.version;
+		auReadyMd5 = d.ready.md5 || '';
+		if (flashBtn) flashBtn.disabled = false;
 	} else {
-		rHwEl.textContent = '-';
-	}
-
-	var rBuild = (v && (v.build_time || v.date)) ? (v.build_time || v.date) : '尚未检查';
-	document.getElementById('au_remote_date').textContent = rBuild;
-	document.getElementById('au_remote_kernel').textContent = (v && v.kernel) ? ('(内核 ' + v.kernel + ')') : '';
-	document.getElementById('au_remote_size').textContent = (v && v.size) ? ('(' + fmtMB(v.size) + ')') : '';
-	document.getElementById('au_remote_md5').textContent = (v && v.md5) ? v.md5 : '-';
-
-	// Sync /tmp cache indicator against selected version
-	var rdEl = document.getElementById('au_ready_info');
-	if (d.ready && d.ready.version) {
-		var rdLabel = d.ready.build_time || d.ready.version;
-		var mismatch = (v && v.md5 && d.ready.md5 && v.md5 !== d.ready.md5)
-			? ' <span class="au-badge au-b-yellow">与所选版本不同，请先重新下载</span>' : '';
-		rdEl.innerHTML = '<span class="au-badge au-b-green">校验通过</span> '
-			+ rdLabel + ' (' + fmtMB(d.ready.size) + ')' + mismatch;
+		auReadyVer = '';
+		auReadyMd5 = '';
+		if (flashBtn) flashBtn.disabled = true;
 	}
 
 	// Update changelog display for selected version
@@ -416,22 +458,7 @@ function renderStatus(d) {
 		: '<span class="au-badge au-b-gray">未启用定时任务</span>';
 
 	var st = d.run_state || '';
-	var msg = d.run_msg || '';
-	var badgeHtml = '<span class="au-badge au-b-gray">空闲</span>';
-	var showMsg = false;
 	var hasUrl = !!(d.cfg && d.cfg.base_url && d.cfg.base_url.trim());
-	if (!hasUrl) badgeHtml = '<span class="au-badge au-b-gray">被动待机（未配置升级地址）</span>';
-	else if (st === 'unconfigured') badgeHtml = '<span class="au-badge au-b-gray">未配置升级地址</span>';
-	else if (st === 'checking') badgeHtml = '<span class="au-badge au-b-blue">正在探测下层目录...</span>';
-	else if (st === 'downloading') badgeHtml = '<span class="au-badge au-b-blue">正在下载固件到 /tmp ...</span>';
-	else if (st === 'verifying') badgeHtml = '<span class="au-badge au-b-blue">正在校验 MD5 / SHA256 / 固件完整性...</span>';
-	else if (st === 'flashing') badgeHtml = '<span class="au-badge au-b-red">正在刷写固件，请勿断电！</span>';
-	else if (st === 'ready') badgeHtml = '<span class="au-badge au-b-green">已下载校验通过（待刷写）</span>';
-	else if (st === 'up_to_date') badgeHtml = '<span class="au-badge au-b-green">已是最新版本</span>';
-	else if (st === 'update_available') badgeHtml = '<span class="au-badge au-b-yellow">发现新版本可升级</span>';
-	else if (st === 'error') { badgeHtml = '<span class="au-badge au-b-red">异常</span>'; showMsg = true; }
-	if (showMsg && msg) badgeHtml += ' <span style="color:#c92a2a;margin-left:4px;">' + msg + '</span>';
-	document.getElementById('au_state_badge').innerHTML = badgeHtml;
 
 	// Populate version selector dropdown (preserving user selection across polls)
 	var vlist = (d.versions && d.versions.length > 0) ? d.versions : (d.remote ? [d.remote] : []);
@@ -453,13 +480,17 @@ function renderStatus(d) {
 			auSelectedDir = '';
 		} else {
 			var foundSel = false;
+			var latestMarked = false;
 			for (var vj = 0; vj < vlist.length; vj++) {
 				var item = vlist[vj];
 				var dirKey = item.dir || item.date || '';
 				var opt = document.createElement('option');
 				opt.value = dirKey;
 				var lbl = (item.build_time || item.date || dirKey);
-				if (item.is_latest) lbl += '  [最新]';
+				if (item.is_latest && !latestMarked) {
+					latestMarked = true;
+					lbl += '  [最新]';
+				}
 				else if (item.build_time && d.local_build_time && item.build_time < d.local_build_time) lbl += '  [历史/可降级]';
 				else lbl += '  [历史]';
 				opt.textContent = lbl;
@@ -471,36 +502,18 @@ function renderStatus(d) {
 		}
 	}
 	renderSelectedVersion();
-	document.getElementById('au_resolved_url').textContent = d.resolved_url || '未探测';
-	document.getElementById('au_last_check_wrap').textContent = d.last_check ? ('(检查于 ' + d.last_check + ')') : '';
 	document.getElementById('btn_au_check').disabled = !hasUrl;
 	document.getElementById('btn_au_dl').disabled = !hasUrl;
 
-	var pw = document.getElementById('au_prog_wrap');
-	if ((st === 'downloading' || st === 'verifying') && d.dl_tot > 0) {
-		var pct = Math.min(100, Math.round((d.dl_cur * 100) / d.dl_tot));
-		pw.style.display = 'block';
-		document.getElementById('au_prog_fill').style.width = pct + '%';
-		document.getElementById('au_prog_txt').textContent = pct + '% (' + fmtMB(d.dl_cur) + ' / ' + fmtMB(d.dl_tot) + ')';
-	} else {
-		pw.style.display = 'none';
+	var pt = document.getElementById('au_prog_txt');
+	if (pt) {
+		if ((st === 'downloading' || st === 'verifying') && d.dl_tot > 0) {
+			var pct = Math.min(100, Math.round((d.dl_cur * 100) / d.dl_tot));
+			pt.textContent = pct + '%';
+		} else {
+			pt.textContent = '';
+		}
 	}
-
-	var flashBtn = document.getElementById('btn_au_flash');
-	if (d.ready && d.ready.version) {
-		auReadyVer = d.ready.build_time || d.ready.version;
-		auReadyMd5 = d.ready.md5 || '';
-		document.getElementById('au_ready_info').innerHTML = '<span class="au-badge au-b-green">校验通过</span> '
-			+ auReadyVer + ' (' + fmtMB(d.ready.size) + ')';
-		flashBtn.disabled = false;
-	} else {
-		auReadyVer = '';
-		auReadyMd5 = '';
-		document.getElementById('au_ready_info').textContent = '未缓存';
-		flashBtn.disabled = true;
-	}
-
-
 
 	document.getElementById('au_log').textContent = (d.log && d.log.length > 0) ? d.log : '暂无日志';
 
@@ -511,6 +524,7 @@ function renderStatus(d) {
 		document.getElementById('au_branch').value = d.cfg.branch || 'auto';
 		document.getElementById('au_check_interval').value = d.cfg.check_interval || 'daily';
 		document.getElementById('au_check_weekday').value = String(d.cfg.check_weekday || '0');
+		document.getElementById('au_check_monthday').value = String(d.cfg.check_monthday || '1');
 		document.getElementById('au_check_hour').value = String(d.cfg.check_hour || '3');
 		document.getElementById('au_check_minute').value = String(Math.floor((Number(d.cfg.check_minute) || 0) / 5) * 5);
 		document.getElementById('au_flash_mode').value = d.cfg.flash_mode || 'scheduled';
@@ -546,14 +560,14 @@ function auPost(params, cb) {
 }
 
 function auDoAction(act) {
-	var msg = document.getElementById('au_op_msg');
-	msg.textContent = '已提交任务，正在执行...';
 	var extra = '';
 	if (act === 'download' && auSelectedDir) {
 		extra = '&dir=' + encodeURIComponent(auSelectedDir);
+		var pt = document.getElementById('au_prog_txt');
+		if (pt) pt.textContent = '0%';
 	}
 	auPost('act=' + encodeURIComponent(act) + extra, function(ok, r) {
-		msg.textContent = ok ? (r.msg || '操作已启动') : ((r && r.error) || '操作失败');
+		if (!ok && r && r.error) alert(r.error);
 		setTimeout(auPoll, 500);
 	});
 }
@@ -592,6 +606,7 @@ function auSaveConfig() {
 		+ '&branch=' + encodeURIComponent(document.getElementById('au_branch').value.trim() || 'auto')
 		+ '&check_interval=' + encodeURIComponent(document.getElementById('au_check_interval').value)
 		+ '&check_weekday=' + encodeURIComponent(document.getElementById('au_check_weekday').value)
+		+ '&check_monthday=' + encodeURIComponent(document.getElementById('au_check_monthday').value)
 		+ '&check_hour=' + encodeURIComponent(document.getElementById('au_check_hour').value)
 		+ '&check_minute=' + encodeURIComponent(document.getElementById('au_check_minute').value)
 		+ '&flash_mode=' + encodeURIComponent(document.getElementById('au_flash_mode').value)
@@ -606,6 +621,7 @@ function auSaveConfig() {
 }
 
 fillTimeSelects();
+auToggleFields();
 auPoll();
 setInterval(auPoll, 2000);
 //]]></script>

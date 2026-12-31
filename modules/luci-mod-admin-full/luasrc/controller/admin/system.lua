@@ -508,6 +508,7 @@ function action_autoupgrade_status()
 		branch = uci:get("autoupgrade", "main", "branch") or "auto",
 		check_interval = uci:get("autoupgrade", "main", "check_interval") or "daily",
 		check_weekday = uci:get("autoupgrade", "main", "check_weekday") or "0",
+		check_monthday = uci:get("autoupgrade", "main", "check_monthday") or "1",
 		check_hour = uci:get("autoupgrade", "main", "check_hour") or "3",
 		check_minute = uci:get("autoupgrade", "main", "check_minute") or "0",
 		flash_mode = uci:get("autoupgrade", "main", "flash_mode") or "scheduled",
@@ -572,7 +573,7 @@ function action_autoupgrade_status()
 	for line in craw:gmatch("[^\r\n]+") do
 		if line:find("# fw-autoupgrade", 1, true) then
 			local expr = line:match("^([^/]+)")
-			local act = line:match("fw%-autoupgrade%s+(%w+)")
+			local act = line:match("fw%-autoupgrade%s+([%w_]+)")
 			if expr and act then
 				cron_lines[#cron_lines + 1] = au_trim(expr) .. " (" .. (act == "cron_check" and "检查下载" or "自动刷写") .. ")"
 			end
@@ -632,9 +633,11 @@ function action_autoupgrade_action()
 		local branch = au_trim(http.formvalue("branch") or "auto")
 		if branch == "" then branch = "auto" end
 		local iv = http.formvalue("check_interval") or "daily"
-		if iv ~= "daily" and iv ~= "weekly" and iv ~= "every12h" and iv ~= "every6h" then iv = "daily" end
+		if iv ~= "daily" and iv ~= "weekly" and iv ~= "monthly" and iv ~= "every12h" and iv ~= "every6h" then iv = "daily" end
 		local wday = tonumber(http.formvalue("check_weekday")) or 0
 		if wday < 0 or wday > 6 then wday = 0 end
+		local mday = tonumber(http.formvalue("check_monthday")) or 1
+		if mday < 1 or mday > 31 then mday = 1 end
 		local ch = tonumber(http.formvalue("check_hour")) or 3
 		if ch < 0 or ch > 23 then ch = 3 end
 		local cm = tonumber(http.formvalue("check_minute")) or 0
@@ -657,6 +660,7 @@ function action_autoupgrade_action()
 		uci:set("autoupgrade", "main", "branch", branch)
 		uci:set("autoupgrade", "main", "check_interval", iv)
 		uci:set("autoupgrade", "main", "check_weekday", tostring(wday))
+		uci:set("autoupgrade", "main", "check_monthday", tostring(mday))
 		uci:set("autoupgrade", "main", "check_hour", tostring(ch))
 		uci:set("autoupgrade", "main", "check_minute", tostring(cm))
 		uci:set("autoupgrade", "main", "flash_mode", fmode)

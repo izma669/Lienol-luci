@@ -10,6 +10,7 @@
 	local util = require "luci.util"
 	local http = require "luci.http"
 	local disp = require "luci.dispatcher"
+	local page_width = tonumber(require("luci.model.uci").cursor():get("luci", "main", "page_width"))
 
 	local boardinfo = util.ubus("system", "board")
 
@@ -164,6 +165,20 @@
 		<meta name="viewport" content="initial-scale=1.0">
 		<link rel="stylesheet" href="<%=media%>/cascade.css">
 		<link rel="stylesheet" media="only screen and (max-device-width: 854px)" href="<%=media%>/mobile.css" type="text/css" />
+		<% if page_width and page_width >= 50 and page_width <= 100 then %>
+			<style type="text/css">
+				@media (min-width: 855px) {
+					.container {
+						width: <%=page_width%>% !important;
+						max-width: <%=page_width%>% !important;
+						box-sizing: border-box;
+					}
+					<% if page_width >= 98 then %>
+					.container { padding-left: 12px; padding-right: 12px; }
+					<% end %>
+				}
+			</style>
+		<% end -%>
 		<link rel="shortcut icon" href="<%=media%>/favicon.ico">
 		<% if node and node.css then %>
 			<link rel="stylesheet" href="<%=resource%>/<%=node.css%>">

@@ -20,6 +20,7 @@ s.anonymous = true
 s.addremove = false
 
 s:tab("general",  translate("General Settings"))
+if has_ntpd then s:tab("ntp", translate("Time Synchronization")) end
 s:tab("logging",  translate("Logging"))
 s:tab("language", translate("Language and Style"))
 
@@ -176,81 +177,121 @@ function o.write(self, section, value)
 	m.uci:set("luci", "main", "mediaurlbase", value)
 end
 
+o = s:taboption("language", Value, "_page_width", translate("页面水平显示宽度 (%)"),
+	translate("设置整个 LuCI 页面水平内容区域占浏览器宽度的百分比（范围 50 ~ 100，如 95 表示填充 95% 宽度，减少两侧留白）；留空恢复默认宽度（1100px）。"))
+o.datatype    = "range(50,100)"
+o.optional    = true
+o.rmempty     = true
+o.placeholder = "默认 (1100px)"
+o:value("", translate("默认 (1100px)"))
+o:value("80", "80%")
+o:value("85", "85%")
+o:value("90", "90%")
+o:value("95", "95%")
+o:value("100", "100%")
+
+function o.cfgvalue(...)
+	return m.uci:get("luci", "main", "page_width") or ""
+end
+
+function o.write(self, section, value)
+	local v = tonumber(value)
+	if v and v >= 50 and v <= 100 then
+		m.uci:set("luci", "main", "page_width", tostring(math.floor(v)))
+	else
+		m.uci:delete("luci", "main", "page_width")
+	end
+end
+
+function o.remove(self, section)
+	m.uci:delete("luci", "main", "page_width")
+end
+
 
 --
--- NTP
+-- NTP (in dedicated tab right after General Settings)
 --
 
 if has_ntpd then
-
-	-- timeserver setup was requested, create section and reload page
-	if m:formvalue("cbid.system._timeserver._enable") then
-		m.uci:section("system", "timeserver", "ntp",
-			{
-                	server = { "0.openwrt.pool.ntp.org", "1.openwrt.pool.ntp.org", "2.openwrt.pool.ntp.org", "3.openwrt.pool.ntp.org" }
-			}
-		)
-
-		m.uci:save("system")
-		luci.http.redirect(luci.dispatcher.build_url("admin/system", arg[1]))
-		return
-	end
-
-	local has_section = false
-	m.uci:foreach("system", "timeserver", 
-		function(s) 
-			has_section = true 
-			return false
+	local ntp_sec = nil
+	m.uci:foreach("system", "timeserver", function(ts)
+		ntp_sec = ts[".name"]
+		return false
 	end)
 
-	if not has_section then
-
-		s = m:section(TypedSection, "timeserver", translate("Time Synchronization"))
-		s.anonymous   = true
-		s.cfgsections = function() return { "_timeserver" } end
-
-		x = s:option(Button, "_enable")
-		x.title      = translate("Time Synchronization is not configured yet.")
-		x.inputtitle = translate("Set up Time Synchronization")
-		x.inputstyle = "apply"
-
-	else
-		
-		s = m:section(TypedSection, "timeserver", translate("Time Synchronization"))
-		s.anonymous = true
-		s.addremove = false
-
-		o = s:option(Flag, "enable", translate("Enable NTP client"))
-		o.rmempty = false
-
-		function o.cfgvalue(self)
-			return sys.init.enabled("sysntpd")
-				and self.enabled or self.disabled
+	local function ensure_ntp_sec()
+		if not ntp_sec then
+			ntp_sec = "ntp"
+			m.uci:section("system", "timeserver", ntp_sec, {
+				enabled = "1",
+				server = { "0.openwrt.pool.ntp.org", "1.openwrt.pool.ntp.org", "2.openwrt.pool.ntp.org", "3.openwrt.pool.ntp.org" }
+			})
 		end
-
-		function o.write(self, section, value)
-			if value == self.enabled then
-				sys.init.enable("sysntpd")
-				sys.call("env -i /etc/init.d/sysntpd start >/dev/null")
-			else
-				sys.call("env -i /etc/init.d/sysntpd stop >/dev/null")
-				sys.init.disable("sysntpd")
-			end
-		end
-
-
-		o = s:option(Flag, "enable_server", translate("Provide NTP server"))
-		o:depends("enable", "1")
-
-
-		o = s:option(DynamicList, "server", translate("NTP server candidates"))
-		o.datatype = "host(0)"
-		o:depends("enable", "1")
-
-		-- retain server list even if disabled
-		function o.remove() end
-
+		return ntp_sec
 	end
+
+	o = s:taboption("ntp", Flag, "_ntp_enable", translate("Enable NTP client"))
+	o.rmempty = false
+
+	function o.cfgvalue(self)
+		return sys.init.enabled("sysntpd")
+			and self.enabled or self.disabled
+	end
+
+	function o.write(self, section, value)
+		local sec = ensure_ntp_sec()
+		if value == self.enabled then
+			m.uci:set("system", sec, "enabled", "1")
+			sys.init.enable("sysntpd")
+			sys.call("env -i /etc/init.d/sysntpd start >/dev/null")
+		else
+			m.uci:set("system", sec, "enabled", "0")
+			sys.call("env -i /etc/init.d/sysntpd stop >/dev/null")
+			sys.init.disable("sysntpd")
+		end
+	end
+
+	o = s:taboption("ntp", Flag, "_ntp_enable_server", translate("Provide NTP server"))
+	o:depends("_ntp_enable", "1")
+
+	function o.cfgvalue(self)
+		if not ntp_sec then return self.disabled end
+		local v = m.uci:get("system", ntp_sec, "enable_server")
+		return (v == "1") and self.enabled or self.disabled
+	end
+
+	function o.write(self, section, value)
+		m.uci:set("system", ensure_ntp_sec(), "enable_server", value)
+	end
+
+	function o.remove(self, section)
+		if ntp_sec then
+			m.uci:delete("system", ntp_sec, "enable_server")
+		end
+	end
+
+	o = s:taboption("ntp", DynamicList, "_ntp_server", translate("NTP server candidates"))
+	o.datatype = "host(0)"
+	o:depends("_ntp_enable", "1")
+
+	function o.cfgvalue(self)
+		if not ntp_sec then
+			return { "0.openwrt.pool.ntp.org", "1.openwrt.pool.ntp.org", "2.openwrt.pool.ntp.org", "3.openwrt.pool.ntp.org" }
+		end
+		return m.uci:get_list("system", ntp_sec, "server") or {}
+	end
+
+	function o.write(self, section, value)
+		local sec = ensure_ntp_sec()
+		if type(value) == "table" then
+			m.uci:set_list("system", sec, "server", value)
+		elseif type(value) == "string" and #value > 0 then
+			m.uci:set_list("system", sec, "server", { value })
+		end
+	end
+
+	-- retain server list even if disabled
+	function o.remove() end
 end
 
 return m

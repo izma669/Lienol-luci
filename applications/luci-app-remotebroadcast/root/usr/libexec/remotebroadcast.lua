@@ -14,6 +14,37 @@ local MULTI = "239.255.255.250"
 local PORT = 1900
 local SERVER_HDR = "Linux/4.14 UPnP/1.0 DLNADOC/1.50"
 
+local LOG_FILE = "/tmp/remotebroadcast.log"
+local LOG_MAX_LINES = 200
+local log_lines = nil
+
+local function log_msg(msg)
+    if not log_lines then
+        log_lines = {}
+        local rf = io.open(LOG_FILE, "r")
+        if rf then
+            for line in rf:lines() do
+                log_lines[#log_lines + 1] = line
+            end
+            rf:close()
+            while #log_lines > LOG_MAX_LINES - 1 do
+                table.remove(log_lines, 1)
+            end
+        end
+    end
+    log_lines[#log_lines + 1] = os.date("%F %T") .. " " .. tostring(msg)
+    while #log_lines > LOG_MAX_LINES do
+        table.remove(log_lines, 1)
+    end
+    local tmp = LOG_FILE .. ".tmp"
+    local wf = io.open(tmp, "w")
+    if wf then
+        wf:write(table.concat(log_lines, "\n"), "\n")
+        wf:close()
+        os.rename(tmp, LOG_FILE)
+    end
+end
+
 local function shq(s) return "'" .. tostring(s):gsub("'", "'\\''") .. "'" end
 
 local function sh(cmd)
@@ -197,7 +228,6 @@ local function install_dnat(servers, lan_ip)
     local prefix = (sh("ip -4 addr show dev br-lan 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f2 | head -1"):gsub("%s+$", ""))
     if prefix == "" then prefix = "24" end
 
-    local lg = io.open("/tmp/remotebroadcast.log", "a")
     for _, srv in ipairs(servers) do
         local host, rport = srv.location:match("^https?://([^/:]+):(%d+)")
         if not host then
@@ -213,9 +243,7 @@ local function install_dnat(servers, lan_ip)
             -- 关闭 DNAT：直接广播远端公网地址，用于测试远程直连
             srv.announce = srv.location
             srv.remote_ip = rip
-            if lg then
-                lg:write(string.format("%s 直连模式 %s（不加端口映射）\n", os.date("%F %T"), srv.location))
-            end
+            log_msg(string.format("直连模式 %s（不加端口映射）", srv.location))
         elseif rip ~= "" and host then
             rport = tostring(rport or 80)
 
@@ -246,17 +274,12 @@ local function install_dnat(servers, lan_ip)
 
             srv.remote_ip = rip
             srv.announce = "http://" .. lip .. ":" .. tostring(lport) .. "/rootDesc.xml"
-            if lg then
-                lg:write(string.format("%s 映射 %s:%s -> %s:%s\n", os.date("%F %T"), lip, tostring(lport), rip, rport))
-            end
+            log_msg(string.format("映射 %s:%s -> %s:%s", lip, tostring(lport), rip, rport))
         else
             srv.announce = nil
-            if lg then
-                lg:write(string.format("%s 跳过（远端不可达） %s\n", os.date("%F %T"), srv.location))
-            end
+            log_msg(string.format("跳过（远端不可达） %s", srv.location))
         end
     end
-    if lg then lg:close() end
 end
 
 -- Firewall reloads can flush the SSDPRELAY chain. Check it periodically and
@@ -320,8 +343,7 @@ local function reply_search(sock, srv, st, ip, port)
         }, "\r\n")
         local n = sock:sendto(msg, ip, port)
         if n then
-            local lg = io.open("/tmp/remotebroadcast.log", "a")
-            if lg then lg:write(os.date("%F %T").." 应答 "..a.." -> "..tostring(ip)..":"..tostring(port).."\n"); lg:close() end
+            log_msg("应答 " .. a .. " -> " .. tostring(ip) .. ":" .. tostring(port))
         end
         sent = true
     end
@@ -346,8 +368,7 @@ end
 
 local function main()
     local servers = load_servers()
-    local lf0 = io.open("/tmp/remotebroadcast.log","a")
-    if lf0 then lf0:write(os.date("%F %T").." 启动，服务器数="..#servers.."\n"); lf0:close() end
+    log_msg("启动，服务器数=" .. #servers)
     if #servers == 0 then
         os.exit(0)
     end
@@ -381,8 +402,7 @@ local function main()
 
     -- 启动即广播一次
     for _, srv in ipairs(servers) do send_notify(sock, srv, "ssdp:alive") end
-    local lf_start = io.open("/tmp/remotebroadcast.log", "a")
-    if lf_start then lf_start:write(os.date("%F %T") .. " 广播 alive，服务器数=" .. #servers .. "\n"); lf_start:close() end
+    log_msg("广播 alive，服务器数=" .. #servers)
 
     local last = os.time()
     local last_nat = 0
@@ -401,14 +421,8 @@ local function main()
                 local st = data:match("\r\n[Ss][Tt]:%s*([^\r\n]+)") or data:match("^[Ss][Tt]:%s*([^\r\n]+)")
                 if st then
                     st = st:gsub("%s+$", "")
-                    do
-                        local lg = io.open("/tmp/remotebroadcast.log", "a")
-                        if lg then
-                            lg:write(string.format("%s 搜索 %s 来自 %s (UA=%s)\n", os.date("%F %T"),
-                                st, tostring(ip), tostring(data:match("USER%-AGENT:%s*([^\r\n]+)"))))
-                            lg:close()
-                        end
-                    end
+                    log_msg(string.format("搜索 %s 来自 %s (UA=%s)",
+                        st, tostring(ip), tostring(data:match("USER%-AGENT:%s*([^\r\n]+)"))))
                     for _, srv in ipairs(servers) do
                         reply_search(sock, srv, st, ip, port)
                     end
@@ -421,13 +435,11 @@ local function main()
         if os.time() - last >= smallest then
             for _, srv in ipairs(servers) do send_notify(sock, srv, "ssdp:alive") end
             last = os.time()
-            local lf_alive = io.open("/tmp/remotebroadcast.log", "a")
-            if lf_alive then lf_alive:write(os.date("%F %T") .. " 广播 alive，服务器数=" .. #servers .. "\n"); lf_alive:close() end
+            log_msg("广播 alive，服务器数=" .. #servers)
             -- 顺带刷新一次 description（IP/端口可能变）
             for _, srv in ipairs(servers) do
                 if not probe(srv) then
-                    local lf_fail = io.open("/tmp/remotebroadcast.log", "a")
-                    if lf_fail then lf_fail:write(os.date("%F %T") .. " 远端描述探测失败 " .. tostring(srv.location) .. "\n"); lf_fail:close() end
+                    log_msg("远端描述探测失败 " .. tostring(srv.location))
                 end
             end
         end
@@ -437,8 +449,7 @@ local function main()
         if os.time() - last_nat >= 30 then
             if not nat_ok() then
                 install_dnat(servers, lan_ip)
-                local lf_nat = io.open("/tmp/remotebroadcast.log", "a")
-                if lf_nat then lf_nat:write(os.date("%F %T") .. " 重新安装 DNAT 映射\n"); lf_nat:close() end
+                log_msg("重新安装 DNAT 映射")
             end
             last_nat = os.time()
         end

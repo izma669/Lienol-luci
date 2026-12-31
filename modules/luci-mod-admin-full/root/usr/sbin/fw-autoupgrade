@@ -80,6 +80,7 @@ ensure_uci_sections() {
 		uci set autoupgrade.main.branch='auto'
 		uci set autoupgrade.main.check_interval='daily'
 		uci set autoupgrade.main.check_weekday='0'
+		uci set autoupgrade.main.check_monthday='1'
 		uci set autoupgrade.main.check_hour='3'
 		uci set autoupgrade.main.check_minute='0'
 		uci set autoupgrade.main.flash_mode='scheduled'
@@ -273,11 +274,13 @@ discover_all_versions() {
 	local board_idx="/tmp/fw_board_idx.html"
 	local vtmp="/tmp/fw_ver_item.json"
 	local out_tmp="${VERSIONS_JSON}.tmp"
-	local latest_md5 latest_dir count=0
+	local latest_md5 latest_dir latest_ver latest_btime count=0
 
 	latest_md5="$(json_val "$LATEST_JSON" md5)"
-	latest_dir="$(json_val "$LATEST_JSON" date)"
-	[ -n "$latest_dir" ] || latest_dir="$(json_val "$LATEST_JSON" file | cut -d/ -f1)"
+	latest_ver="$(json_val "$LATEST_JSON" version)"
+	latest_btime="$(json_val "$LATEST_JSON" build_time)"
+	latest_dir="$(json_val "$LATEST_JSON" file | awk -F'/' 'NF>=2{print $1}')"
+	[ -n "$latest_dir" ] || latest_dir="$(json_val "$LATEST_JSON" date)"
 	printf '[\n' > "$out_tmp"
 
 	if [ -n "$resolved_dir" ] && http_fetch "${resolved_dir}/" "$board_idx" 12; then
@@ -296,21 +299,15 @@ discover_all_versions() {
 					v_ver="$(json_val "$vtmp" version)"
 					if [ -n "$v_md5" ] && [ -n "$v_ver" ]; then
 						[ "$count" -gt 0 ] && printf ',\n' >> "$out_tmp"
-						# Inject subdir id & is_latest cleanly via lua env vars (Lua 5.1 -e has no arg[])
-						FW_F="$vtmp" FW_SUB="$sub" FW_LDIR="$latest_dir" FW_LMD5="$latest_md5" lua -e '
+						# Inject subdir id cleanly via lua env vars (is_latest is normalized uniquely after sorting)
+						FW_F="$vtmp" FW_SUB="$sub" lua -e '
 							local jsonc = require "luci.jsonc"
 							local f = io.open(os.getenv("FW_F"), "r")
 							local d = f and jsonc.parse(f:read("*a")) or nil
 							if f then f:close() end
 							if d then
-								local sub = os.getenv("FW_SUB")
-								local ldir = os.getenv("FW_LDIR") or ""
-								d.dir = sub
-								if ldir ~= "" then
-									d.is_latest = (sub == ldir)
-								else
-									d.is_latest = (d.md5 == os.getenv("FW_LMD5"))
-								end
+								d.dir = os.getenv("FW_SUB")
+								d.is_latest = false
 								io.write(jsonc.stringify(d))
 							end
 						' >> "$out_tmp" 2>/dev/null && count=$((count + 1))
@@ -338,19 +335,49 @@ discover_all_versions() {
 	fi
 
 	printf '\n]\n' >> "$out_tmp"
-	# Sort discovered versions newest-first by build_time (fallback to date/dir)
-	FW_F="$out_tmp" lua -e '
+	# Sort discovered versions newest-first by build_time and ensure strictly ONE is_latest=true
+	FW_F="$out_tmp" FW_LDIR="$latest_dir" FW_LVER="$latest_ver" FW_LBT="$latest_btime" FW_LMD5="$latest_md5" lua -e '
 		local jsonc = require "luci.jsonc"
 		local p = os.getenv("FW_F")
+		local ldir = os.getenv("FW_LDIR") or ""
+		local lver = os.getenv("FW_LVER") or ""
+		local lbt  = os.getenv("FW_LBT") or ""
+		local lmd5 = os.getenv("FW_LMD5") or ""
 		local f = io.open(p, "r")
 		local arr = f and jsonc.parse(f:read("*a")) or nil
 		if f then f:close() end
-		if type(arr) == "table" and #arr > 1 then
-			table.sort(arr, function(a, b)
-				local ka = (a.build_time or a.date or a.dir or "")
-				local kb = (b.build_time or b.date or b.dir or "")
-				return ka > kb
-			end)
+		if type(arr) == "table" and #arr > 0 then
+			if #arr > 1 then
+				table.sort(arr, function(a, b)
+					local ka = (a.build_time or a.date or a.dir or "")
+					local kb = (b.build_time or b.date or b.dir or "")
+					return ka > kb
+				end)
+			end
+			local latest_idx = nil
+			for i, item in ipairs(arr) do
+				item.is_latest = false
+				if not latest_idx and ldir ~= "" and item.dir == ldir then
+					latest_idx = i
+				end
+			end
+			if not latest_idx and lver ~= "" then
+				for i, item in ipairs(arr) do
+					if item.version == lver and (lbt == "" or item.build_time == lbt) then
+						latest_idx = i
+						break
+					end
+				end
+			end
+			if not latest_idx and lmd5 ~= "" then
+				for i, item in ipairs(arr) do
+					if item.md5 == lmd5 then
+						latest_idx = i
+						break
+					end
+				end
+			end
+			arr[latest_idx or 1].is_latest = true
 			local wf = io.open(p, "w")
 			if wf then
 				wf:write(jsonc.stringify(arr))
@@ -419,6 +446,15 @@ do_check() {
 	log_msg "发现新版本: $r_ver (MD5=$r_md5)"
 	set_status "update_available" "发现新版本"
 	return 0
+}
+
+calc_sha256() {
+	local f="$1"
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum "$f" 2>/dev/null | awk '{print $1}'
+	elif command -v openssl >/dev/null 2>&1; then
+		openssl dgst -sha256 "$f" 2>/dev/null | awk '{print $NF}'
+	fi
 }
 
 do_download() {
@@ -570,9 +606,9 @@ do_download() {
 	fi
 	log_msg "MD5 校验通过: $actual_md5"
 
-	if [ -n "$r_sha" ] && command -v sha256sum >/dev/null 2>&1; then
-		local actual_sha
-		actual_sha="$(sha256sum "$IMG_PART" 2>/dev/null | awk '{print $1}')"
+	local actual_sha=""
+	actual_sha="$(calc_sha256 "$IMG_PART")"
+	if [ -n "$r_sha" ] && [ -n "$actual_sha" ]; then
 		if [ "$actual_sha" != "$r_sha" ]; then
 			rm -f "$IMG_PART"
 			log_msg "SHA256 校验失败！本地=${actual_sha}，云端=${r_sha}"
@@ -580,6 +616,8 @@ do_download() {
 			return 1
 		fi
 		log_msg "SHA256 校验通过: $actual_sha"
+	elif [ -n "$r_sha" ]; then
+		log_msg "警告：未找到 sha256sum/openssl，跳过本地 SHA256 校验"
 	fi
 
 	if ! /sbin/sysupgrade -T "$IMG_PART" >/tmp/fw_sysupgrade_test.log 2>&1; then
@@ -598,8 +636,8 @@ do_download() {
 		VERSION=$r_ver
 		BUILD_TIME=$r_btime
 		DIR=${target_dir:-latest}
-		MD5=$r_md5
-		SHA256=$r_sha
+		MD5=$actual_md5
+		SHA256=$actual_sha
 		SIZE=$got_size
 		FILE=$r_file
 		BOARD=$board
@@ -641,6 +679,17 @@ do_flash() {
 		return 1
 	fi
 
+	if [ -n "$r_sha" ]; then
+		local actual_sha
+		actual_sha="$(calc_sha256 "$IMG_FILE")"
+		if [ -n "$actual_sha" ] && [ "$actual_sha" != "$r_sha" ]; then
+			rm -f "$IMG_FILE" "$READY_FILE"
+			log_msg "刷前二次 SHA256 校验失败！已中止刷写"
+			set_status "error" "刷前 SHA256 校验失败，已中止"
+			return 1
+		fi
+	fi
+
 	if ! /sbin/sysupgrade -T "$IMG_FILE" >/dev/null 2>&1; then
 		rm -f "$IMG_FILE" "$READY_FILE"
 		log_msg "刷前 sysupgrade -T 验证失败！已中止刷写"
@@ -676,24 +725,30 @@ do_sync_cron() {
 
 	grep -v "$CRON_TAG" "$CRON_FILE" > "${CRON_FILE}.tmp" 2>/dev/null || true
 
-	local base mode interval wday ch cm fmode fh fm
+	local base mode interval wday mday ch cm fmode fh fm sched_desc
 	base="$(get_base_url)"
 	mode="$(uci_get main.mode disabled)"
 	interval="$(uci_get main.check_interval daily)"
 	wday="$(uci_get main.check_weekday 0)"
+	case "$wday" in [0-6]) ;; *) wday=0 ;; esac
+	mday="$(uci_get main.check_monthday 1)"
+	case "$mday" in ''|*[!0-9]*) mday=1 ;; esac
+	[ "$mday" -ge 1 ] && [ "$mday" -le 31 ] || mday=1
 	ch="$(uci_get main.check_hour 3)"
 	cm="$(uci_get main.check_minute 0)"
 	fmode="$(uci_get main.flash_mode scheduled)"
 	fh="$(uci_get main.flash_hour 4)"
 	fm="$(uci_get main.flash_minute 30)"
+	sched_desc="daily ${ch}:${cm}"
 
 	if [ -n "$base" ] && { [ "$mode" = "download_only" ] || [ "$mode" = "auto" ]; }; then
 		local expr
 		case "$interval" in
-			every6h)  expr="$cm */6 * * *" ;;
-			every12h) expr="$cm */12 * * *" ;;
-			weekly)   expr="$cm $ch * * $wday" ;;
-			*)        expr="$cm $ch * * *" ;;
+			every6h)  expr="$cm */6 * * *"; sched_desc="every6h :${cm}" ;;
+			every12h) expr="$cm */12 * * *"; sched_desc="every12h :${cm}" ;;
+			weekly)   expr="$cm $ch * * $wday"; sched_desc="weekly(wday=${wday}) ${ch}:${cm}" ;;
+			monthly)  expr="$cm $ch $mday * *"; sched_desc="monthly(${mday}号) ${ch}:${cm}" ;;
+			*)        expr="$cm $ch * * *"; sched_desc="daily ${ch}:${cm}" ;;
 		esac
 		echo "$expr /usr/sbin/fw-autoupgrade cron_check >/dev/null 2>&1 $CRON_TAG" >> "${CRON_FILE}.tmp"
 	fi
@@ -710,7 +765,7 @@ do_sync_cron() {
 	if [ -z "$base" ]; then
 		log_msg "未配置升级地址，自动升级定时任务保持关闭（被动待机）"
 	else
-		log_msg "定时任务已同步 (mode=$mode, interval=$interval ${ch}:${cm}, flash=$fmode ${fh}:${fm})"
+		log_msg "定时任务已同步 (mode=$mode, check=$sched_desc, flash=$fmode ${fh}:${fm})"
 	fi
 }
 

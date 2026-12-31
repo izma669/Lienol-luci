@@ -133,32 +133,72 @@ do
 		o:depends("packet_steering", "2")
 		o.datatype = "uinteger"
 	end
-	local o_rmem = s:option(Value, "net_rmem_max", "内核接收缓冲区上限 (rmem_max，字节)",
-		"单个 Socket 最大接收缓冲。系统默认 163840 (160KB)；推荐：128MB内存填 524288 (512KB)，256~512MB内存/5G大流量或BBR填 1048576 (1MB) ~ 2097152 (2MB)，留空恢复默认。")
+	local function read_sysctl_num(path)
+		local f = io.open(path, "r")
+		if not f then return nil end
+		local v = tonumber((f:read("*l") or ""):match("%d+"))
+		f:close()
+		return v
+	end
+	local function fmt_bytes_cur(v)
+		if not v then return "未知" end
+		if v >= 1048576 then
+			return string.format("%d 字节 (%.2f MB)", v, v / 1048576)
+		elseif v >= 1024 then
+			return string.format("%d 字节 (%.0f KB)", v, v / 1024)
+		end
+		return string.format("%d 字节", v)
+	end
+	local function make_rmem_desc()
+		return '单个 Socket 最大接收缓冲。系统默认 163840 (160KB)；推荐：128MB内存填 524288 (512KB)，256~512MB内存/5G大流量或BBR填 1048576 (1MB) ~ 2097152 (2MB)，留空恢复默认。'
+	end
+	local function make_wmem_desc()
+		return '单个 Socket 最大发送缓冲。建议与接收缓冲一致：5G大流量/BBR推荐 1048576 (1MB)，高并发/千兆内网传文件可填 2097152 (2MB)，留空恢复默认 163840。'
+	end
+	local function make_backlog_desc()
+		local r_txt = fmt_bytes_cur(read_sysctl_num("/proc/sys/net/core/rmem_max"))
+		local w_txt = fmt_bytes_cur(read_sysctl_num("/proc/sys/net/core/wmem_max"))
+		local b_val = read_sysctl_num("/proc/sys/net/core/netdev_max_backlog")
+		local b_txt = b_val and tostring(b_val) or "未知"
+		return '突发大流量时内核待处理数据包队列长度。系统默认 1000；推荐：多设备并发/5G大流量填 2000 ~ 4000，留空恢复默认 1000。' ..
+			'<script type="text/javascript">(function(){' ..
+			'var m={net_rmem_max:"' .. r_txt .. '",net_wmem_max:"' .. w_txt .. '",net_backlog:"' .. b_txt .. '"};' ..
+			'for(var k in m){' ..
+			'var el=document.querySelector("input[id$=\\"_" + k + "\\"],input[id$=\\"." + k + "\\"]");' ..
+			'if(!el)continue;' ..
+			'var sp=document.getElementById("nb_cur_"+k);' ..
+			'if(!sp){sp=document.createElement("span");sp.id="nb_cur_"+k;sp.style.cssText="margin-left:10px;color:#0b5ed7;font-weight:600;white-space:nowrap;";el.parentNode.insertBefore(sp,el.nextSibling);}' ..
+			'sp.textContent="当前内核生效值：" + m[k];' ..
+			'}})();</script>'
+	end
+
+	local o_rmem = s:option(Value, "net_rmem_max", "内核接收缓冲区上限 (rmem_max，字节)", make_rmem_desc())
 	o_rmem.datatype = "range(163840, 16777216)"
-	o_rmem.placeholder = "1048576"
+	o_rmem.placeholder = "默认 163840 (推荐 1048576)"
 	o_rmem.rmempty = true
 
-	local o_wmem = s:option(Value, "net_wmem_max", "内核发送缓冲区上限 (wmem_max，字节)",
-		"单个 Socket 最大发送缓冲。建议与接收缓冲一致：5G大流量/BBR推荐 1048576 (1MB)，高并发/千兆内网传文件可填 2097152 (2MB)，留空恢复默认 163840。")
+	local o_wmem = s:option(Value, "net_wmem_max", "内核发送缓冲区上限 (wmem_max，字节)", make_wmem_desc())
 	o_wmem.datatype = "range(163840, 16777216)"
-	o_wmem.placeholder = "1048576"
+	o_wmem.placeholder = "默认 163840 (推荐 1048576)"
 	o_wmem.rmempty = true
 
-	local o_backlog = s:option(Value, "net_backlog", "网卡收包队列长度 (netdev_max_backlog)",
-		"突发大流量时内核待处理数据包队列长度。系统默认 1000；推荐：多设备并发/5G大流量填 2000 ~ 4000，留空恢复默认 1000。")
+	local o_backlog = s:option(Value, "net_backlog", "网卡收包队列长度 (netdev_max_backlog)", make_backlog_desc())
 	o_backlog.datatype = "range(500, 16384)"
-	o_backlog.placeholder = "2000"
+	o_backlog.placeholder = "默认 1000 (推荐 2000)"
 	o_backlog.rmempty = true
 
+	m._refresh_netbuf_desc = function()
+		if o_backlog then o_backlog.description = make_backlog_desc() end
+	end
+
 	local o_eth = s:option(ListValue, "irq_cpu_eth", "有线网卡 IRQ 绑定 CPU (edma)",
-		"手动指定有线网口硬中断运行核心。推荐：CPU1（把 CPU0 留给系统与后台插件），或选“多核轮询”把 20 个收发队列分散到 4 个核心。")
+		"手动指定有线网口硬中断运行核心。推荐：多核轮询（将各收发队列的硬中断自动分散到多个 CPU 核心），或手动绑定至单个核心。")
 	o_eth:value("", "系统默认 (CPU0)")
 	o_eth:value("1", "CPU0")
-	o_eth:value("2", "CPU1 (推荐)")
+	o_eth:value("2", "CPU1")
 	o_eth:value("4", "CPU2")
 	o_eth:value("8", "CPU3")
-	o_eth:value("roundrobin", "多核轮询 (CPU0~CPU3 均匀分散)")
+	o_eth:value("roundrobin", "多核轮询 (推荐)")
 	o_eth.rmempty = true
 
 	local o_5g = s:option(ListValue, "irq_cpu_wifi5g", "无线 5G IRQ 绑定 CPU (ath10k)",
@@ -171,7 +211,7 @@ do
 	o_5g.rmempty = true
 
 	local o_2g = s:option(ListValue, "irq_cpu_wifi2g", "无线 2.4G IRQ 绑定 CPU (ath10k)",
-		"手动指定 2.4G Wi-Fi 硬中断运行核心。推荐：CPU3（与有线 CPU1、5G CPU2 分开，避免抢核）。")
+		"手动指定 2.4G Wi-Fi 硬中断运行核心。推荐：CPU3（与有线网卡、5G CPU2 分开，避免抢核）。")
 	o_2g:value("", "系统默认 (CPU0)")
 	o_2g:value("1", "CPU0")
 	o_2g:value("2", "CPU1")
@@ -186,6 +226,7 @@ end
 m.on_after_commit = function(self)
 	os.execute("/usr/libexec/network/apply-netbuf.sh >/dev/null 2>&1")
 	os.execute("/usr/libexec/network/apply-irq.sh >/dev/null 2>&1")
+	if self._refresh_netbuf_desc then self._refresh_netbuf_desc() end
 end
 
 return m
