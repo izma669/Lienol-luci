@@ -103,16 +103,18 @@ fi
 log "歌曲文件下载完成：$(basename "$OUT")"
 echo "audio_done|$OUT" > "$STATE"
 
-# 3.5) 校验确实是音频
-FMT=$(ffprobe -v error -show_entries format=format_name -of csv=p=0 "$OUT" 2>/dev/null | tr -d '\r')
-case "$FMT" in
-    ""|*html*)
-        rm -f "$OUT"
-        log "下载内容不是有效的音频文件，已删除"
-        echo "fail|$OUT|$(date +%s)" > /tmp/gmr_dl_result
-        exit 1
-        ;;
-esac
+# 3.5) 校验确实是音频（仅在已安装 ffprobe 时检测，未安装时不误删歌曲）
+if command -v ffprobe >/dev/null 2>&1; then
+    FMT=$(ffprobe -v error -show_entries format=format_name -of csv=p=0 "$OUT" 2>/dev/null | tr -d '\r')
+    case "$FMT" in
+        ""|*html*)
+            rm -f "$OUT"
+            log "下载内容不是有效的音频文件，已删除"
+            echo "fail|$OUT|$(date +%s)" > /tmp/gmr_dl_result
+            exit 1
+            ;;
+    esac
+fi
 
 EXT=$(basename "$OUT" | sed 's/.*\.//' | tr 'A-Z' 'a-z')
 case "$EXT" in
@@ -135,7 +137,7 @@ fi
 NEW="$OUT.tmp.$$.$EXT"
 
 # 5) 一次性写入封面 + 歌词
-if [ "$FORMAT_OK" = "1" ] && { [ -n "$COVER" ] || [ -n "$LYRICS" ]; }; then
+if [ "$FORMAT_OK" = "1" ] && command -v ffmpeg >/dev/null 2>&1 && { [ -n "$COVER" ] || [ -n "$LYRICS" ]; }; then
     echo "embedding|$OUT" > "$STATE"
     set -- -v error -y -i "$OUT"
     [ -n "$COVER" ] && set -- "$@" -i "$COVER"
