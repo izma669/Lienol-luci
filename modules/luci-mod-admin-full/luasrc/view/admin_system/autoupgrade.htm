@@ -159,6 +159,77 @@
 .au-hash-ok { color: #1a7f37; font-weight: 600; }
 .au-hash-bad { color: #c92a2a; font-weight: 600; }
 .au-hash-muted { color: #868e96; font-family: sans-serif; }
+.au-modal-mask {
+	display: none;
+	position: fixed;
+	left: 0; top: 0; right: 0; bottom: 0;
+	background: rgba(15, 23, 42, 0.52);
+	z-index: 9999;
+	align-items: center;
+	justify-content: center;
+	padding: 16px;
+}
+.au-modal-mask.show { display: flex; }
+.au-modal {
+	background: #ffffff;
+	border: 1px solid #cbd5e1;
+	border-radius: 6px;
+	width: 520px;
+	max-width: 100%;
+	box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
+	overflow: hidden;
+}
+.au-modal-hd {
+	padding: 11px 16px;
+	background: #f1f5f9;
+	border-bottom: 1px solid #e2e8f0;
+	font-size: 14px;
+	font-weight: 600;
+	color: #1e293b;
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+}
+.au-modal-bd {
+	padding: 14px 16px;
+	font-size: 13px;
+	line-height: 1.65;
+	color: #334155;
+}
+.au-modal-info {
+	background: #f8fafc;
+	border: 1px solid #e2e8f0;
+	border-radius: 4px;
+	padding: 8px 12px;
+	margin-bottom: 10px;
+}
+.au-modal-bak {
+	border-radius: 4px;
+	padding: 10px 12px;
+	margin-bottom: 10px;
+	border: 1px solid #b6d4fe;
+	background: #e7f1ff;
+	color: #084298;
+}
+.au-modal-bak.ok {
+	border-color: #a3cfbb;
+	background: #e6f6ec;
+	color: #146c43;
+}
+.au-modal-bak.err {
+	border-color: #f1aeb5;
+	background: #fdecec;
+	color: #b02a37;
+}
+.au-modal-ft {
+	padding: 10px 16px;
+	background: #f8fafc;
+	border-top: 1px solid #e2e8f0;
+	display: flex;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+	gap: 8px;
+}
 </style>
 
 <h2 name="content"><%:Flash operations%></h2>
@@ -322,6 +393,37 @@
 		<pre id="au_log" class="au-pre">暂无日志</pre>
 	</fieldset>
 
+</div>
+
+<div id="au_flash_mask" class="au-modal-mask">
+	<div class="au-modal">
+		<div class="au-modal-hd">
+			<span>刷写前配置备份与最终确认</span>
+			<span style="font-size:12px;font-weight:normal;color:#64748b;">确认前路由器不会开始刷写</span>
+		</div>
+		<div class="au-modal-bd">
+			<div id="au_mf_downgrade" class="au-tip" style="display:none;margin:0 0 10px 0;padding:6px 10px;">
+				<strong>注意：</strong>本次为降级刷写，目标固件构建日期早于当前系统！
+			</div>
+			<div class="au-modal-info">
+				<div>目标固件：<strong id="au_mf_ver">-</strong></div>
+				<div>校验 MD5：<code id="au_mf_md5">-</code></div>
+				<div>配置策略：<span id="au_mf_keep">-</span></div>
+			</div>
+			<div id="au_mf_bak_box" class="au-modal-bak">
+				<div id="au_mf_bak_title" style="font-weight:600;">正在从路由器拉取当前配置备份...</div>
+				<div id="au_mf_bak_desc" style="font-size:12px;margin-top:4px;">备份数据会先完整下载到浏览器本地内存，确认保存后再由您点击开始刷写。</div>
+			</div>
+			<div style="font-size:12px;color:#b02a37;">
+				<strong>提示：</strong>点击「已确认备份，立即开始刷写」后，路由器将写入固件并自动重启，期间请切勿断电！
+			</div>
+		</div>
+		<div class="au-modal-ft">
+			<input type="button" class="cbi-button" id="btn_mf_cancel" value="取消" onclick="auCloseFlashModal()" />
+			<input type="button" class="cbi-button cbi-button-action" id="btn_mf_save" value="重新保存备份" onclick="auSaveBackupNow()" disabled="disabled" />
+			<input type="button" class="cbi-button cbi-button-reset" id="btn_mf_go" value="已确认备份，立即开始刷写" onclick="auProceedFlashFromModal()" disabled="disabled" />
+		</div>
+	</div>
 </div>
 
 <script type="text/javascript">//<![CDATA[
@@ -787,17 +889,61 @@ function auStartFlash(keepConfig) {
 	});
 }
 
-function auDownloadBackupThenFlash(keepConfig) {
+var auBakBlobUrl = '';
+var auBakFileName = '';
+var auPendingKeep = true;
+var auBakFetching = false;
+
+function auTriggerBlobSave() {
+	if (!auBakBlobUrl || !auBakFileName) return false;
+	try {
+		var a = document.createElement('a');
+		a.href = auBakBlobUrl;
+		a.download = auBakFileName;
+		document.body.appendChild(a);
+		a.click();
+		document.body.removeChild(a);
+		return true;
+	} catch(e) {
+		return false;
+	}
+}
+
+function auSaveBackupNow() {
+	if (auBakBlobUrl) {
+		auTriggerBlobSave();
+		var desc = document.getElementById('au_mf_bak_desc');
+		if (desc) desc.textContent = '已从浏览器本地内存重新触发保存 (' + auBakFileName + ')。请在浏览器下载栏确认文件已保存后再点「立即开始刷写」。';
+	} else if (!auBakFetching) {
+		auFetchBackupForModal();
+	}
+}
+
+function auFetchBackupForModal() {
+	auBakFetching = true;
 	auBackingUp = true;
-	var fb = document.getElementById('btn_au_flash');
-	if (fb) fb.disabled = true;
-	setStageUI('st-ok', '已完成', 'st-ok', '已通过 ✓', 'st-run', '备份配置中...', 'st-run', '正在下载当前路由器配置备份到本地，完成后自动开始刷写...');
+	var box = document.getElementById('au_mf_bak_box');
+	var title = document.getElementById('au_mf_bak_title');
+	var desc = document.getElementById('au_mf_bak_desc');
+	var btnSave = document.getElementById('btn_mf_save');
+	var btnGo = document.getElementById('btn_mf_go');
+	if (box) box.className = 'au-modal-bak';
+	if (title) title.textContent = '正在从路由器拉取当前配置备份...';
+	if (desc) desc.textContent = '此时路由器尚未刷写，备份数据会完整缓存到浏览器本地内存。';
+	if (btnSave) { btnSave.disabled = true; btnSave.value = '重新保存备份'; }
+	if (btnGo) { btnGo.disabled = true; btnGo.value = '等待配置备份完成...'; }
+
+	setStageUI('st-ok', '已完成', 'st-ok', '已通过 ✓', 'st-run', '备份配置中...', 'st-run', '正在拉取当前路由器配置备份，确认前不会开始刷写...');
+
 	var x = new XMLHttpRequest();
 	x.open('POST', auBackupUrl, true);
 	x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
 	x.responseType = 'blob';
 	x.onreadystatechange = function() {
 		if (x.readyState !== 4) return;
+		auBakFetching = false;
+		var mask = document.getElementById('au_flash_mask');
+		var isOpen = mask && mask.className.indexOf('show') >= 0;
 		if (x.status === 200 && x.response && x.response.size > 0) {
 			var fname = x.getResponseHeader('X-Backup-Filename') || '';
 			if (!fname) {
@@ -806,29 +952,47 @@ function auDownloadBackupThenFlash(keepConfig) {
 				if (m && m[1]) fname = m[1];
 			}
 			if (!fname) fname = auBuildBackupFilename();
-			try {
-				var url = window.URL.createObjectURL(x.response);
-				var a = document.createElement('a');
-				a.href = url;
-				a.download = fname;
-				document.body.appendChild(a);
-				a.click();
-				document.body.removeChild(a);
-				setTimeout(function() { window.URL.revokeObjectURL(url); }, 10000);
-			} catch(e) {}
-			setStageUI('st-ok', '已完成', 'st-ok', '已通过 ✓', 'st-run', '准备刷写...', 'st-warn', '配置备份已下载 (' + fname + ')，即将开始刷写，请勿断电！');
-			setTimeout(function() { auStartFlash(keepConfig); }, 800);
-		} else {
-			if (fb) fb.disabled = !auReadyVer;
-			if (window.confirm('当前配置备份下载失败（HTTP ' + x.status + '），是否仍要继续刷写？')) {
-				auStartFlash(keepConfig);
-			} else {
-				auBackingUp = false;
-				auPoll();
+			if (auBakBlobUrl) {
+				try { window.URL.revokeObjectURL(auBakBlobUrl); } catch(e) {}
 			}
+			auBakBlobUrl = window.URL.createObjectURL(x.response);
+			auBakFileName = fname;
+			var szKB = (x.response.size / 1024).toFixed(1) + ' KB';
+			if (!isOpen) return;
+			auTriggerBlobSave();
+			if (box) box.className = 'au-modal-bak ok';
+			if (title) title.textContent = '✓ 配置备份已拉取到本地内存：' + fname + ' (' + szKB + ')';
+			if (desc) desc.textContent = '若浏览器提示「阻止不安全下载」，请先在浏览器右上角点击「保留/允许」，或直接点击下方「重新保存备份」（直接从本机内存保存，不受弹窗拦截、永不超时失效）。确认备份已保存到电脑后再点刷写。';
+			if (btnSave) { btnSave.disabled = false; btnSave.value = '重新保存备份'; }
+			if (btnGo) { btnGo.disabled = false; btnGo.value = '已确认备份，立即开始刷写'; }
+			setStageUI('st-ok', '已完成', 'st-ok', '已通过 ✓', 'st-run', '待确认刷写', 'st-ok', '配置备份已就绪 (' + fname + ')，请在弹窗确认保存后开始刷写');
+		} else {
+			if (!isOpen) return;
+			if (box) box.className = 'au-modal-bak err';
+			if (title) title.textContent = '✗ 配置备份拉取失败 (HTTP ' + x.status + ')';
+			if (desc) desc.textContent = '可点击「重新拉取备份」重试；如确认不需要备份，也可点击右侧继续刷写。';
+			if (btnSave) { btnSave.disabled = false; btnSave.value = '重新拉取备份'; }
+			if (btnGo) { btnGo.disabled = false; btnGo.value = '忽略备份，立即开始刷写'; }
+			setStageUI('st-ok', '已完成', 'st-ok', '已通过 ✓', 'st-warn', '备份失败', 'st-err', '配置备份拉取失败 (HTTP ' + x.status + ')，尚未开始刷写');
 		}
 	};
 	x.send('token=' + encodeURIComponent(auToken));
+}
+
+function auCloseFlashModal() {
+	var mask = document.getElementById('au_flash_mask');
+	if (mask) mask.className = 'au-modal-mask';
+	auBackingUp = false;
+	auPoll();
+}
+
+function auProceedFlashFromModal() {
+	if (auBakFetching) return;
+	var mask = document.getElementById('au_flash_mask');
+	if (mask) mask.className = 'au-modal-mask';
+	var fb = document.getElementById('btn_au_flash');
+	if (fb) fb.disabled = true;
+	auStartFlash(auPendingKeep);
 }
 
 function auConfirmFlash() {
@@ -839,16 +1003,22 @@ function auConfirmFlash() {
 		return;
 	}
 	var nkEl = document.getElementById('au_flash_nokeep');
-	var keep = nkEl ? !nkEl.checked : document.getElementById('au_keep_config').checked;
+	auPendingKeep = nkEl ? !nkEl.checked : document.getElementById('au_keep_config').checked;
 	var isDowngrade = (auLastData && auLastData.local_build_time && /^\d{4}-\d{2}-\d{2}/.test(auLastData.local_build_time) && auReadyVer < auLastData.local_build_time);
-	var tip = (isDowngrade ? '【注意：本次为降级刷写，目标固件构建日期早于当前系统】\n\n' : '')
-		+ '确认立即刷写已校验通过的固件 ' + auReadyVer + '？\n'
-		+ 'MD5: ' + auReadyMd5 + '\n'
-		+ '配置策略: ' + (keep ? '保留当前配置' : '【不保存设置（恢复出厂设置）】') + '\n'
-		+ '刷前备份: 将先自动下载当前配置到本地 (' + auBuildBackupFilename() + ')\n\n'
-		+ '刷写期间路由器将自动重启，请切勿断电！';
-	if (!window.confirm(tip)) return;
-	auDownloadBackupThenFlash(keep);
+
+	var dgEl = document.getElementById('au_mf_downgrade');
+	if (dgEl) dgEl.style.display = isDowngrade ? 'block' : 'none';
+	document.getElementById('au_mf_ver').textContent = auReadyVer;
+	document.getElementById('au_mf_md5').textContent = auReadyMd5 || '-';
+	var keepEl = document.getElementById('au_mf_keep');
+	if (keepEl) {
+		keepEl.innerHTML = auPendingKeep
+			? '<span class="au-badge au-b-green">保留当前配置</span>'
+			: '<span class="au-badge au-b-red">不保存设置（恢复出厂设置）</span>';
+	}
+	var mask = document.getElementById('au_flash_mask');
+	if (mask) mask.className = 'au-modal-mask show';
+	auFetchBackupForModal();
 }
 
 function auSaveConfig() {
