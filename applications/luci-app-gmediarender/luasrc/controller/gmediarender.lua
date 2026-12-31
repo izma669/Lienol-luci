@@ -364,15 +364,27 @@ function action_nowplaying()
     local auto_dl = uci:get("gmediarender", "main", "auto_download")
     if auto_dl == "1" then
         if info.playing and info.streamurl and info.streamurl:match("^https?://") then
-            local last_dl_file = "/tmp/gmediarender_last_dl.txt"
-            local last_url = ""
-            if fs.access(last_dl_file) then last_url = fs.readfile(last_dl_file) or "" end
-            last_url = last_url:gsub("%s+$", "")
-            
-            if info.streamurl ~= last_url then
-                fs.writefile(last_dl_file, info.streamurl)
-                local ok, msg = trigger_download(info.streamurl, info.title, info.artist, info.albumart)
-                if ok then info.auto_download_triggered = true end
+            local norm_url = info.streamurl:gsub("&amp;", "&"):gsub("%s+$", "")
+            local lock_dir = "/var/lock/gmr_autodl.lock"
+            fs.mkdir("/var/lock")
+            local locked = fs.mkdir(lock_dir)
+            if not locked then
+                local st = fs.stat(lock_dir)
+                if st and st.mtime and (os.time() - st.mtime > 15) then
+                    fs.rmdir(lock_dir)
+                    locked = fs.mkdir(lock_dir)
+                end
+            end
+            if locked then
+                local last_dl_file = "/tmp/gmediarender_last_dl.txt"
+                local last_url = ""
+                if fs.access(last_dl_file) then last_url = (fs.readfile(last_dl_file) or ""):gsub("&amp;", "&"):gsub("%s+$", "") end
+                if norm_url ~= last_url then
+                    fs.writefile(last_dl_file, norm_url)
+                    local ok, msg = trigger_download(norm_url, info.title, info.artist, info.albumart)
+                    if ok then info.auto_download_triggered = true end
+                end
+                fs.rmdir(lock_dir)
             end
         end
     end
