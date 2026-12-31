@@ -395,7 +395,7 @@ function action_nowplaying()
         local stt = fs.stat("/tmp/gmr_dl_state")
         local age = os.time() - (tonumber(stt and stt.mtime) or 0)
         local raw = fs.readfile("/tmp/gmr_dl_state") or ""
-        local s, f = raw:match("^(%a+)|(.-)%s*$")
+        local s, f = raw:match("^([%w_]+)|(.-)%s*$")
         if s and age >= 0 and age < 300 then
             dl_state = s
             dl_file = f or ""
@@ -408,8 +408,8 @@ function action_nowplaying()
     local dl_result, dl_result_file = "", ""
     if fs.access("/tmp/gmr_dl_result") then
         local raw = fs.readfile("/tmp/gmr_dl_result") or ""
-        local tp, fn, ts = raw:match("^(%a+)|(.-)|(%d+)")
-        if tp and ts and (os.time() - tonumber(ts)) <= 60 then
+        local tp, fn, ts = raw:match("^([%w_]+)|(.-)|(%d+)")
+        if tp and ts and (os.time() - tonumber(ts)) <= 600 then
             dl_result = tp
             dl_result_file = fn or ""
         end
