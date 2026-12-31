@@ -409,7 +409,7 @@ function action_nowplaying()
     if fs.access("/tmp/gmr_dl_result") then
         local raw = fs.readfile("/tmp/gmr_dl_result") or ""
         local tp, fn, ts = raw:match("^([%w_]+)|(.-)|(%d+)")
-        if tp and ts and (os.time() - tonumber(ts)) <= 600 then
+        if tp and ts then
             dl_result = tp
             dl_result_file = fn or ""
         end
