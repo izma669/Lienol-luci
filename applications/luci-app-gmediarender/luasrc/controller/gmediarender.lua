@@ -262,10 +262,11 @@ function action_nowplaying()
         if meta and meta ~= "" then
             meta = meta:gsub("&lt;","<"):gsub("&gt;",">"):gsub("&quot;",'"'):gsub("&apos;","'"):gsub("&amp;","&")
             
-            info.title    = meta:match("<dc:title>([^<]+)</dc:title>") or ""
-            info.artist   = meta:match("<upnp:artist>([^<]+)</upnp:artist>") or ""
-            info.album    = meta:match("<upnp:album>([^<]+)</upnp:album>") or ""
-            info.albumart = meta:match("<upnp:albumArtURI>([^<]+)</upnp:albumArtURI>") or ""
+            info.title    = meta:match("<dc:title[^>]*>([^<]+)</dc:title>") or ""
+            info.artist   = meta:match("<upnp:artist[^>]*>([^<]+)</upnp:artist>")
+                         or meta:match("<dc:creator[^>]*>([^<]+)</dc:creator>") or ""
+            info.album    = meta:match("<upnp:album[^>]*>([^<]+)</upnp:album>") or ""
+            info.albumart = meta:match("<upnp:albumArtURI[^>]*>([^<]+)</upnp:albumArtURI>") or ""
 
             info.streamurl = meta:match("<res[^>]*>([^<]+)</res>") or ""
             if info.streamurl == "" then info.streamurl = pos_resp:match("<TrackURI>([^<]+)</TrackURI>") or "" end
