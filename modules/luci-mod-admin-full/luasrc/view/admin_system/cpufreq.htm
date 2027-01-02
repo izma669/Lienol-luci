@@ -14,7 +14,7 @@
 	.cf-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
 	.cf-label { width: 150px; font-weight: bold; color: #333; flex: 0 0 auto; }
 	.cf-ctrl { flex: 1 1 260px; }
-	.cf-ctrl select { min-width: 260px; max-width: 100%; padding: 5px 8px; }
+	.cf-ctrl select { min-width: 360px; max-width: 100%; padding: 5px 8px; }
 	.cf-hint { color: #666; font-size: 12px; line-height: 1.7; margin-top: 6px; }
 	.cf-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
 	#cf-msg { position: fixed; top: 70px; right: 24px; z-index: 9999; max-width: min(420px, 85vw); padding: 10px 14px; border: 1px solid #ddd; border-radius: 4px; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.18); font-weight: bold; display: none; }
@@ -91,6 +91,7 @@
 (function() {
 	var statusUrl = '<%=url("admin/system/cpufreq_status")%>';
 	var saveUrl   = '<%=url("admin/system/cpufreq_save")%>';
+	var csrfToken = '<%=token%>';
 	var initialized = false;
 	var busy = false;
 	var lastData = null;
@@ -222,7 +223,8 @@
 		btn.disabled = true;
 		showMsg('正在应用 CPU 频率策略...', '#2b7de9');
 
-		var body = 'enabled=' + encodeURIComponent(enabled ? '1' : '0')
+		var body = 'token=' + encodeURIComponent(csrfToken)
+			+ '&enabled=' + encodeURIComponent(enabled ? '1' : '0')
 			+ '&governor=' + encodeURIComponent(gov || '')
 			+ '&min_freq=' + encodeURIComponent(minf || '')
 			+ '&max_freq=' + encodeURIComponent(maxf || '');
