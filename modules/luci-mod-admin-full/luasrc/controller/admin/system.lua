@@ -32,11 +32,9 @@ function index()
 		entry({"admin", "system", "leds"}, cbi("admin_system/leds"), _("<abbr title=\"Light Emitting Diode\">LED</abbr> Configuration"), 60)
 	end
 
-	if fs.access("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor") then
-		entry({"admin", "system", "cpufreq"}, template("admin_system/cpufreq"), _("CPU 频率调节"), 65)
-		entry({"admin", "system", "cpufreq_status"}, call("action_cpufreq_status"))
-		entry({"admin", "system", "cpufreq_save"}, post("action_cpufreq_save"))
-	end
+	entry({"admin", "system", "cpufreq"}, template("admin_system/cpufreq"), _("CPU 频率调节"), 65)
+	entry({"admin", "system", "cpufreq_status"}, call("action_cpufreq_status"))
+	entry({"admin", "system", "cpufreq_save"}, post("action_cpufreq_save"))
 
 	entry({"admin", "system", "flashops"}, call("action_flashops"), _("Backup / Flash Firmware"), 70)
 	entry({"admin", "system", "flashops", "reset"}, post("action_reset"))
@@ -836,9 +834,42 @@ function action_cpufreq_status()
 
 	http.prepare_content("application/json")
 
+	local temp_c = nil
+	local raw_t = cf_read_trim("/sys/class/thermal/thermal_zone0/temp")
+	local tn = tonumber(raw_t)
+	if tn and tn > 0 then
+		if tn > 1000 then
+			temp_c = string.format("%.1f", tn / 1000)
+		else
+			temp_c = string.format("%.1f", tn)
+		end
+	end
+
 	local base0 = "/sys/devices/system/cpu/cpu0/cpufreq"
 	if not fs.access(base0 .. "/scaling_governor") then
-		http.write_json({ supported = false })
+		local ncpu = 0
+		local fixed_mhz = ""
+		local cf = io.open("/proc/cpuinfo", "r")
+		if cf then
+			for line in cf:lines() do
+				if line:match("^processor%s*:") then ncpu = ncpu + 1 end
+				if fixed_mhz == "" then
+					local m = line:match("^[Cc][Pp][Uu]%s+[Mm][Hh][Zz]%s*:%s*([%d%.]+)")
+						or line:match("^BogoMIPS%s*:%s*([%d%.]+)")
+					if m then fixed_mhz = tostring(math.floor((tonumber(m) or 0) + 0.5)) end
+				end
+			end
+			cf:close()
+		end
+		if ncpu < 1 then ncpu = 1 end
+		local model = cf_read_trim("/tmp/sysinfo/model")
+		http.write_json({
+			supported = false,
+			ncpu      = ncpu,
+			model     = model,
+			fixed_mhz = fixed_mhz,
+			temp_c    = temp_c
+		})
 		return
 	end
 
@@ -860,17 +891,6 @@ function action_cpufreq_status()
 				min = cf_read_trim(d .. "/scaling_min_freq"),
 				max = cf_read_trim(d .. "/scaling_max_freq")
 			}
-		end
-	end
-
-	local temp_c = nil
-	local raw_t = cf_read_trim("/sys/class/thermal/thermal_zone0/temp")
-	local tn = tonumber(raw_t)
-	if tn and tn > 0 then
-		if tn > 1000 then
-			temp_c = string.format("%.1f", tn / 1000)
-		else
-			temp_c = string.format("%.1f", tn)
 		end
 	end
 

@@ -191,32 +191,57 @@ do
 		if o_backlog then o_backlog.description = make_backlog_desc() end
 	end
 
-	local o_eth = s:option(ListValue, "irq_cpu_eth", "有线网卡 IRQ 绑定 CPU (edma)",
-		"手动指定有线网口硬中断运行核心。推荐：多核轮询（将各收发队列的硬中断自动分散到多个 CPU 核心），或手动绑定至单个核心。")
-	o_eth:value("", "系统默认 (CPU0)")
-	o_eth:value("1", "CPU0")
-	o_eth:value("2", "CPU1")
-	o_eth:value("4", "CPU2")
-	o_eth:value("8", "CPU3")
+	local ncpu = 0
+	local cf = io.open("/proc/cpuinfo", "r")
+	if cf then
+		for line in cf:lines() do
+			if line:match("^processor%s*:") then ncpu = ncpu + 1 end
+		end
+		cf:close()
+	end
+	if ncpu < 1 then ncpu = 1 end
+
+	local eth_drv, wifi_drv = nil, nil
+	for path in fs.glob("/sys/class/net/eth*") do
+		local nm = path:match("([^/]+)$")
+		if nm and not nm:find(".", 1, true) then
+			local l = fs.readlink(path .. "/device/driver")
+			if l then eth_drv = l:match("([^/]+)$"); break end
+		end
+	end
+	for path in fs.glob("/sys/class/ieee80211/phy*") do
+		local l = fs.readlink(path .. "/device/driver")
+		if l then wifi_drv = l:match("([^/]+)$"); break end
+	end
+	local eth_tag = eth_drv and (" (" .. eth_drv .. ")") or ""
+	local wifi_tag = wifi_drv and (" (" .. wifi_drv .. ")") or ""
+
+	local function add_cpu_options(opt, rec_idx)
+		opt:value("", "系统默认 (全核/CPU0)")
+		for i = 0, ncpu - 1 do
+			local mask = string.format("%x", 2 ^ i)
+			local label = "CPU" .. i .. ((rec_idx and i == rec_idx) and " (推荐)" or "")
+			opt:value(mask, label)
+		end
+	end
+
+	local o_eth = s:option(ListValue, "irq_cpu_eth", "有线网卡 IRQ 绑定 CPU" .. eth_tag,
+		string.format("手动指定有线网口硬中断运行核心（当前检测到 %d 核）。推荐：多核轮询（将各收发队列/网口的硬中断自动分散到所有 CPU 核心）。", ncpu))
+	add_cpu_options(o_eth, nil)
 	o_eth:value("roundrobin", "多核轮询 (推荐)")
 	o_eth.rmempty = true
 
-	local o_5g = s:option(ListValue, "irq_cpu_wifi5g", "无线 5G IRQ 绑定 CPU (ath10k)",
-		"手动指定 5G Wi-Fi 硬中断运行核心。推荐：CPU2（大流量峰值独占一个核心，把 CPU0 留给系统与 OwnTone 等后台插件）。")
-	o_5g:value("", "系统默认 (CPU0)")
-	o_5g:value("1", "CPU0")
-	o_5g:value("2", "CPU1")
-	o_5g:value("4", "CPU2 (推荐)")
-	o_5g:value("8", "CPU3")
+	local rec_5g = (ncpu >= 4) and 2 or (ncpu >= 2 and 1 or 0)
+	local rec_2g = (ncpu >= 4) and 3 or (ncpu >= 2 and 1 or 0)
+
+	local o_5g = s:option(ListValue, "irq_cpu_wifi5g", "无线 5G IRQ 绑定 CPU" .. wifi_tag,
+		string.format("手动指定 5G Wi-Fi 硬中断运行核心。推荐：CPU%d（与系统主核 CPU0 错开，减少大流量抖动）。", rec_5g))
+	add_cpu_options(o_5g, rec_5g)
 	o_5g.rmempty = true
 
-	local o_2g = s:option(ListValue, "irq_cpu_wifi2g", "无线 2.4G IRQ 绑定 CPU (ath10k)",
-		"手动指定 2.4G Wi-Fi 硬中断运行核心。推荐：CPU3（与有线网卡、5G CPU2 分开，避免抢核）。")
-	o_2g:value("", "系统默认 (CPU0)")
-	o_2g:value("1", "CPU0")
-	o_2g:value("2", "CPU1")
-	o_2g:value("4", "CPU2")
-	o_2g:value("8", "CPU3 (推荐)")
+	local o_2g = s:option(ListValue, "irq_cpu_wifi2g", "无线 2.4G IRQ 绑定 CPU" .. wifi_tag,
+		string.format("手动指定 2.4G Wi-Fi 硬中断运行核心。推荐：CPU%d。", rec_2g))
+	add_cpu_options(o_2g, rec_2g)
 	o_2g.rmempty = true
 
 	m.pageaction = true

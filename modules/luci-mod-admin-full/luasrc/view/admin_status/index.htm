@@ -1014,6 +1014,17 @@ table.overview-kv-table > tr:last-child > td {
 	</table>
 </fieldset>
 
+<%
+	local irq_ncpu = 0
+	local _cf = io.open("/proc/cpuinfo", "r")
+	if _cf then
+		for _l in _cf:lines() do
+			if _l:match("^processor%s*:") then irq_ncpu = irq_ncpu + 1 end
+		end
+		_cf:close()
+	end
+	if irq_ncpu < 1 then irq_ncpu = 1 end
+%>
 <fieldset class="cbi-section" id="cbi-overview-irq" style="border-top:1px solid #d8d8d8;border-bottom:1px solid #d8d8d8;padding:10px 0 12px 0;margin:10px 0 14px 0;">
 	<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:4px 2px 8px 2px;">
 		<div style="display:flex;align-items:baseline;flex-wrap:wrap;gap:10px;">
@@ -1027,34 +1038,33 @@ table.overview-kv-table > tr:last-child > td {
 		</div>
 	</div>
 	<table class="cbi-section-table" id="irq-stats-table" style="width:100%;table-layout:fixed;font-size:12px;margin:0;font-variant-numeric:tabular-nums;">
-		<colgroup>
-			<col style="width:185px;" />
+		<colgroup id="irq-stats-cols">
+			<col style="width:195px;" />
 			<col style="width:118px;" />
-			<col style="width:82px;" />
+			<col style="width:92px;" />
+<% for _ci = 0, irq_ncpu - 1 do %>
 			<col />
-			<col />
-			<col />
-			<col />
+<% end %>
 		</colgroup>
 		<thead>
-			<tr class="cbi-section-table-titles">
+			<tr class="cbi-section-table-titles" id="irq-stats-head">
 				<th style="text-align:left;padding:4px 6px;white-space:nowrap;">设备 / 中断类型</th>
 				<th style="text-align:left;padding:4px 6px;white-space:nowrap;">IRQ</th>
 				<th style="text-align:left;padding:4px 6px;white-space:nowrap;">绑核</th>
-				<th style="text-align:left;padding:4px 6px;white-space:nowrap;">CPU0 <span id="irq-cpu-pct-0" style="font-weight:normal;margin-left:2px;display:inline-block;min-width:34px;"></span></th>
-				<th style="text-align:left;padding:4px 6px;white-space:nowrap;">CPU1 <span id="irq-cpu-pct-1" style="font-weight:normal;margin-left:2px;display:inline-block;min-width:34px;"></span></th>
-				<th style="text-align:left;padding:4px 6px;white-space:nowrap;">CPU2 <span id="irq-cpu-pct-2" style="font-weight:normal;margin-left:2px;display:inline-block;min-width:34px;"></span></th>
-				<th style="text-align:left;padding:4px 6px;white-space:nowrap;">CPU3 <span id="irq-cpu-pct-3" style="font-weight:normal;margin-left:2px;display:inline-block;min-width:34px;"></span></th>
+<% for _ci = 0, irq_ncpu - 1 do %>
+				<th style="text-align:left;padding:4px 6px;white-space:nowrap;">CPU<%=_ci%> <span id="irq-cpu-pct-<%=_ci%>" style="font-weight:normal;margin-left:2px;display:inline-block;min-width:34px;"></span></th>
+<% end %>
 			</tr>
 		</thead>
 		<tbody id="irq-stats-body">
-			<tr class="cbi-section-table-row"><td colspan="7" style="padding:4px 6px;">加载中...</td></tr>
+			<tr class="cbi-section-table-row"><td colspan="<%=3 + irq_ncpu%>" style="padding:4px 6px;">加载中...</td></tr>
 		</tbody>
 	</table>
 	<script type="text/javascript">//<![CDATA[
 			(function() {
 				var prev = null;
 				var prevTs = 0;
+				var renderedNcpu = <%=irq_ncpu%>;
 
 				function fmtNum(n) {
 					n = Number(n) || 0;
@@ -1075,13 +1085,35 @@ table.overview-kv-table > tr:last-child > td {
 					return text;
 				}
 
-				function sumHw(data) {
-					var s = [0, 0, 0, 0];
+				function ensureCols(ncpu) {
+					if (ncpu === renderedNcpu || ncpu < 1) return;
+					renderedNcpu = ncpu;
+					var cols = document.getElementById('irq-stats-cols');
+					var head = document.getElementById('irq-stats-head');
+					if (cols) {
+						var ch = '<col style="width:195px;" /><col style="width:118px;" /><col style="width:92px;" />';
+						for (var i = 0; i < ncpu; i++) ch += '<col />';
+						cols.innerHTML = ch;
+					}
+					if (head) {
+						var hh = '<th style="text-align:left;padding:4px 6px;white-space:nowrap;">设备 / 中断类型</th>' +
+							'<th style="text-align:left;padding:4px 6px;white-space:nowrap;">IRQ</th>' +
+							'<th style="text-align:left;padding:4px 6px;white-space:nowrap;">绑核</th>';
+						for (var j = 0; j < ncpu; j++) {
+							hh += '<th style="text-align:left;padding:4px 6px;white-space:nowrap;">CPU' + j + ' <span id="irq-cpu-pct-' + j + '" style="font-weight:normal;margin-left:2px;display:inline-block;min-width:34px;"></span></th>';
+						}
+						head.innerHTML = hh;
+					}
+				}
+
+				function sumHw(data, ncpu) {
+					var s = [];
+					for (var i = 0; i < ncpu; i++) s[i] = 0;
 					var hw = ['eth', 'wifi2g', 'wifi5g'];
 					for (var i = 0; i < hw.length; i++) {
 						var it = data && data[hw[i]];
 						if (it && it.cpus) {
-							for (var c = 0; c < 4; c++) s[c] += (Number(it.cpus[c]) || 0);
+							for (var c = 0; c < ncpu; c++) s[c] += (Number(it.cpus[c]) || 0);
 						}
 					}
 					return s;
@@ -1090,13 +1122,15 @@ table.overview-kv-table > tr:last-child > td {
 				function render(data) {
 					var now = Date.now();
 					var dt = prevTs ? Math.max(0.5, (now - prevTs) / 1000) : 0;
+					var ncpu = Number(data.ncpu) || (data.cpu_stat && data.cpu_stat.length) || renderedNcpu || 1;
+					ensureCols(ncpu);
 
 					if (data.cpu_stat && data.cpu_stat.length) {
-						for (var i = 0; i < data.cpu_stat.length; i++) {
+						for (var i = 0; i < ncpu; i++) {
 							var el = document.getElementById('irq-cpu-pct-' + i);
 							if (!el) continue;
 							var pct = null;
-							if (prev && prev.cpu_stat && prev.cpu_stat[i]) {
+							if (prev && prev.cpu_stat && prev.cpu_stat[i] && data.cpu_stat[i]) {
 								var dTotal = data.cpu_stat[i][0] - prev.cpu_stat[i][0];
 								var dIdle = data.cpu_stat[i][1] - prev.cpu_stat[i][1];
 								if (dTotal > 0) {
@@ -1128,20 +1162,21 @@ table.overview-kv-table > tr:last-child > td {
 							'<td style="text-align:left;padding:3px 6px;white-space:nowrap;"><strong style="' + labelStyle + '">' + item.label + '</strong></td>' +
 							'<td style="text-align:left;padding:3px 6px;white-space:nowrap;">' + item.irqs + '</td>' +
 							'<td style="text-align:left;padding:3px 6px;white-space:nowrap;">' + item.affinity + '</td>';
-						for (var c = 0; c < 4; c++) {
-							var oldVal = (oldItem && oldItem.cpus) ? oldItem.cpus[c] : null;
-							html += '<td style="text-align:left;padding:3px 6px;white-space:nowrap;">' + fmtCell(item.cpus[c], oldVal, dt, rateColor) + '</td>';
+						for (var c = 0; c < ncpu; c++) {
+							var oldVal = (oldItem && oldItem.cpus && oldItem.cpus.length > c) ? oldItem.cpus[c] : null;
+							var curVal = (item.cpus && item.cpus.length > c) ? item.cpus[c] : 0;
+							html += '<td style="text-align:left;padding:3px 6px;white-space:nowrap;">' + fmtCell(curVal, oldVal, dt, rateColor) + '</td>';
 						}
 						html += '</tr>';
 					}
 
-					var curSum = sumHw(data);
-					var oldSum = prev ? sumHw(prev) : null;
+					var curSum = sumHw(data, ncpu);
+					var oldSum = prev ? sumHw(prev, ncpu) : null;
 					html += '<tr class="cbi-section-table-row" style="background:#eef5fb;border-top:2px solid #b8d4ea;font-weight:bold;">' +
 						'<td style="text-align:left;padding:3px 6px;color:#005a9e;white-space:nowrap;">网络硬中断合计</td>' +
 						'<td style="text-align:left;padding:3px 6px;white-space:nowrap;">有线+2.4G+5G</td>' +
 						'<td style="text-align:left;padding:3px 6px;white-space:nowrap;">汇总</td>';
-					for (var c = 0; c < 4; c++) {
+					for (var c = 0; c < ncpu; c++) {
 						var oldVal = oldSum ? oldSum[c] : null;
 						html += '<td style="text-align:left;padding:3px 6px;white-space:nowrap;">' + fmtCell(curSum[c], oldVal, dt, '#0077cc') + '</td>';
 					}

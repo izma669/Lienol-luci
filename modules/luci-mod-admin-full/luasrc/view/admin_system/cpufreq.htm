@@ -32,7 +32,7 @@
 		<div id="cf-hw-info" class="cf-hint">正在读取 CPU 支持的调度器与频点...</div>
 	</div>
 
-	<div class="cf-card">
+	<div class="cf-card" id="cf-preset-card">
 		<h3>一键快捷模式</h3>
 		<div class="cf-actions" style="margin-top:0;">
 			<button type="button" class="cbi-button cbi-button-apply" onclick="applyPreset('perf')">一键性能锁满频（低延迟 / USB 声卡推荐）</button>
@@ -45,7 +45,7 @@
 		</p>
 	</div>
 
-	<div class="cf-card">
+	<div class="cf-card" id="cf-detail-card">
 		<h3>详细调频参数</h3>
 
 		<div class="cf-row">
@@ -147,14 +147,31 @@
 
 	function renderStatus(d) {
 		lastData = d;
-		if (!d || !d.supported) {
-			document.getElementById('cf-cores').innerHTML = '<div class="cf-core">当前设备内核不支持 CPU 调频接口（cpufreq）。</div>';
-			return;
-		}
-
-		if (d.temp_c !== null && d.temp_c !== undefined && d.temp_c !== '') {
+		if (d && d.temp_c !== null && d.temp_c !== undefined && d.temp_c !== '') {
 			document.getElementById('cf-temp').textContent = d.temp_c + ' °C';
 			document.getElementById('cf-temp-wrap').style.display = 'inline';
+		}
+
+		if (!d || !d.supported) {
+			var ncpu = (d && d.ncpu) ? d.ncpu : 1;
+			var mhz = (d && d.fixed_mhz) ? (d.fixed_mhz + ' MHz') : '固定全速';
+			var ch = '';
+			for (var k = 0; k < ncpu; k++) {
+				ch += '<div class="cf-core">'
+					+ '<div class="cf-core-title">CPU ' + k + ' &nbsp;<span class="cf-badge cf-badge-perf">硬件固定满频</span></div>'
+					+ '<div class="cf-core-freq">' + mhz + '</div>'
+					+ '<div class="cf-core-meta">无动态降频，始终全速运行</div>'
+					+ '</div>';
+			}
+			document.getElementById('cf-cores').innerHTML = ch;
+			var mName = (d && d.model) ? ('（' + d.model + '）') : '';
+			document.getElementById('cf-hw-info').innerHTML =
+				'<span style="color:#2e8540;font-weight:bold;">当前设备' + mName + '处理器由硬件固定满频运行，内核未启用动态降频（cpufreq），不会出现降频卡顿，无需额外锁频。</span>';
+			var pc = document.getElementById('cf-preset-card');
+			var dc = document.getElementById('cf-detail-card');
+			if (pc) pc.style.display = 'none';
+			if (dc) dc.style.display = 'none';
+			return;
 		}
 
 		var html = '';
