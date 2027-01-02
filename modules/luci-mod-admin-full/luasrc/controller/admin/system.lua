@@ -32,6 +32,12 @@ function index()
 		entry({"admin", "system", "leds"}, cbi("admin_system/leds"), _("<abbr title=\"Light Emitting Diode\">LED</abbr> Configuration"), 60)
 	end
 
+	if fs.access("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor") then
+		entry({"admin", "system", "cpufreq"}, template("admin_system/cpufreq"), _("CPU 频率调节"), 65)
+		entry({"admin", "system", "cpufreq_status"}, call("action_cpufreq_status"))
+		entry({"admin", "system", "cpufreq_save"}, post("action_cpufreq_save"))
+	end
+
 	entry({"admin", "system", "flashops"}, call("action_flashops"), _("Backup / Flash Firmware"), 70)
 	entry({"admin", "system", "flashops", "reset"}, post("action_reset"))
 	entry({"admin", "system", "flashops", "backup"}, post("action_backup"))
@@ -806,4 +812,149 @@ function action_autoupgrade_backup()
 	http.header('X-Backup-Filename', fname)
 	http.prepare_content("application/x-targz")
 	ltn12.pump.all(reader, http.write)
+end
+
+local function cf_read_trim(path)
+	local fs = require "nixio.fs"
+	local s = fs.readfile(path)
+	if not s then return "" end
+	return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function cf_split_words(s)
+	local t = {}
+	for w in (s or ""):gmatch("%S+") do
+		t[#t + 1] = w
+	end
+	return t
+end
+
+function action_cpufreq_status()
+	local fs = require "nixio.fs"
+	local http = require "luci.http"
+	local uci = require "luci.model.uci".cursor()
+
+	http.prepare_content("application/json")
+
+	local base0 = "/sys/devices/system/cpu/cpu0/cpufreq"
+	if not fs.access(base0 .. "/scaling_governor") then
+		http.write_json({ supported = false })
+		return
+	end
+
+	local avail_govs = cf_split_words(cf_read_trim(base0 .. "/scaling_available_governors"))
+	local avail_freqs = cf_split_words(cf_read_trim(base0 .. "/scaling_available_frequencies"))
+	table.sort(avail_freqs, function(a, b) return (tonumber(a) or 0) < (tonumber(b) or 0) end)
+
+	local hw_min = cf_read_trim(base0 .. "/cpuinfo_min_freq")
+	local hw_max = cf_read_trim(base0 .. "/cpuinfo_max_freq")
+
+	local cores = {}
+	for i = 0, 63 do
+		local d = "/sys/devices/system/cpu/cpu" .. i .. "/cpufreq"
+		if fs.access(d .. "/scaling_governor") then
+			cores[#cores + 1] = {
+				id  = i,
+				gov = cf_read_trim(d .. "/scaling_governor"),
+				cur = cf_read_trim(d .. "/scaling_cur_freq"),
+				min = cf_read_trim(d .. "/scaling_min_freq"),
+				max = cf_read_trim(d .. "/scaling_max_freq")
+			}
+		end
+	end
+
+	local temp_c = nil
+	local raw_t = cf_read_trim("/sys/class/thermal/thermal_zone0/temp")
+	local tn = tonumber(raw_t)
+	if tn and tn > 0 then
+		if tn > 1000 then
+			temp_c = string.format("%.1f", tn / 1000)
+		else
+			temp_c = string.format("%.1f", tn)
+		end
+	end
+
+	local cfg = {
+		enabled  = uci:get("cpufreq", "main", "enabled") or "0",
+		governor = uci:get("cpufreq", "main", "governor") or "",
+		min_freq = uci:get("cpufreq", "main", "min_freq") or "",
+		max_freq = uci:get("cpufreq", "main", "max_freq") or ""
+	}
+
+	http.write_json({
+		supported   = true,
+		hw_min      = hw_min,
+		hw_max      = hw_max,
+		avail_govs  = avail_govs,
+		avail_freqs = avail_freqs,
+		cores       = cores,
+		temp_c      = temp_c,
+		config      = cfg
+	})
+end
+
+function action_cpufreq_save()
+	local fs = require "nixio.fs"
+	local http = require "luci.http"
+	local sys = require "luci.sys"
+	local uci = require "luci.model.uci".cursor()
+
+	http.prepare_content("application/json")
+
+	local base0 = "/sys/devices/system/cpu/cpu0/cpufreq"
+	if not fs.access(base0 .. "/scaling_governor") then
+		http.write_json({ ok = false, error = "当前设备不支持 CPU 调频" })
+		return
+	end
+
+	local enabled = (http.formvalue("enabled") == "1") and "1" or "0"
+	local gov = (http.formvalue("governor") or ""):gsub("%s+", "")
+	local minf = (http.formvalue("min_freq") or ""):gsub("%s+", "")
+	local maxf = (http.formvalue("max_freq") or ""):gsub("%s+", "")
+
+	if gov ~= "" then
+		local valid = false
+		for _, g in ipairs(cf_split_words(cf_read_trim(base0 .. "/scaling_available_governors"))) do
+			if g == gov then valid = true; break end
+		end
+		if not valid then
+			http.write_json({ ok = false, error = "不支持的调度器：" .. gov })
+			return
+		end
+	end
+
+	if minf ~= "" and not minf:match("^%d+$") then
+		http.write_json({ ok = false, error = "最低频率参数无效" })
+		return
+	end
+	if maxf ~= "" and not maxf:match("^%d+$") then
+		http.write_json({ ok = false, error = "最高频率参数无效" })
+		return
+	end
+	if minf ~= "" and maxf ~= "" and tonumber(minf) > tonumber(maxf) then
+		minf, maxf = maxf, minf
+	end
+
+	if not fs.access("/etc/config/cpufreq") then
+		local f = io.open("/etc/config/cpufreq", "w")
+		if f then f:close() end
+	end
+
+	uci:set("cpufreq", "main", "cpufreq")
+	uci:set("cpufreq", "main", "enabled", enabled)
+	uci:set("cpufreq", "main", "governor", gov)
+	uci:set("cpufreq", "main", "min_freq", minf)
+	uci:set("cpufreq", "main", "max_freq", maxf)
+	uci:commit("cpufreq")
+
+	sys.call("/etc/init.d/cpufreq enable >/dev/null 2>&1")
+	sys.call("/etc/init.d/cpufreq restart >/dev/null 2>&1")
+
+	local msg
+	if enabled == "1" then
+		msg = string.format("已保存并立即生效（%s，开机自动应用）", gov ~= "" and gov or "默认调度器")
+	else
+		msg = "已关闭自定义调频，并已恢复系统默认动态调频"
+	end
+	http.write_json({ ok = true, msg = msg })
 end

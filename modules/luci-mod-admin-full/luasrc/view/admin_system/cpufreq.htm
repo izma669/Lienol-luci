@@ -1,0 +1,297 @@
+<%+header%>
+
+<style>
+	.cf-card { padding: 16px; border: 1px solid #ddd; border-radius: 4px; margin-bottom: 16px; background: #fff; }
+	.cf-card h3 { margin-top: 0; margin-bottom: 12px; font-size: 15px; border-bottom: 1px solid #eee; padding-bottom: 8px; }
+	.cf-grid { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+	.cf-core { flex: 1 1 160px; min-width: 150px; padding: 10px 12px; border: 1px solid #e2e6ea; border-radius: 4px; background: #f8fafc; }
+	.cf-core-title { font-size: 12px; color: #666; margin-bottom: 4px; }
+	.cf-core-freq { font-size: 20px; font-weight: bold; color: #1b6ec2; line-height: 1.2; }
+	.cf-core-meta { font-size: 12px; color: #555; margin-top: 4px; }
+	.cf-badge { display: inline-block; padding: 2px 7px; border-radius: 3px; font-size: 11px; font-weight: bold; color: #fff; background: #6c757d; }
+	.cf-badge-perf { background: #2e8540; }
+	.cf-badge-dyn { background: #2b7de9; }
+	.cf-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+	.cf-label { width: 150px; font-weight: bold; color: #333; flex: 0 0 auto; }
+	.cf-ctrl { flex: 1 1 260px; }
+	.cf-ctrl select { min-width: 260px; max-width: 100%; padding: 5px 8px; }
+	.cf-hint { color: #666; font-size: 12px; line-height: 1.7; margin-top: 6px; }
+	.cf-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+	#cf-msg { position: fixed; top: 70px; right: 24px; z-index: 9999; max-width: min(420px, 85vw); padding: 10px 14px; border: 1px solid #ddd; border-radius: 4px; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.18); font-weight: bold; display: none; }
+</style>
+
+<div class="cbi-map">
+	<h2>CPU 频率与调度设置</h2>
+	<div class="cbi-map-descr">调节路由器 CPU 频率调度模式与上下限频率，配置保存在 <code>/etc/config/cpufreq</code> 并在开机时自动生效。</div>
+
+	<div class="cf-card">
+		<h3>实时状态 <span id="cf-temp-wrap" style="font-weight:normal;font-size:12px;color:#555;margin-left:10px;display:none;">温度：<b id="cf-temp">-</b></span></h3>
+		<div id="cf-cores" class="cf-grid">
+			<div class="cf-core"><div class="cf-core-title">加载中...</div></div>
+		</div>
+		<div id="cf-hw-info" class="cf-hint">正在读取 CPU 支持的调度器与频点...</div>
+	</div>
+
+	<div class="cf-card">
+		<h3>一键快捷模式</h3>
+		<div class="cf-actions" style="margin-top:0;">
+			<button type="button" class="cbi-button cbi-button-apply" onclick="applyPreset('perf')">一键性能锁满频（低延迟 / USB 声卡推荐）</button>
+			<button type="button" class="cbi-button cbi-button-action" onclick="applyPreset('mid')">按需调频（高保底，兼顾响应与省电）</button>
+			<button type="button" class="cbi-button cbi-button-reset" onclick="applyPreset('default')">恢复系统默认动态调频</button>
+		</div>
+		<p class="cf-hint">
+			• <b>性能锁满频（performance）</b>：将全部核心锁定在最高频率运行，彻底消除动态升降频引起的毫秒级延迟抖动（适合 VirtualHere USB 声卡、网速控制/QoS、科学上网等对延迟敏感的场景）。<br>
+			• <b>按需调频（ondemand / schedutil）</b>：空闲时自动降频省电、高负载时升频；如果既想省电又不想降频太狠，可将下方「最低频率」适当抬高（例如 IPQ4019 设为 500 MHz 保底）。
+		</p>
+	</div>
+
+	<div class="cf-card">
+		<h3>详细调频参数</h3>
+
+		<div class="cf-row">
+			<div class="cf-label">启用开机自动调频</div>
+			<div class="cf-ctrl">
+				<label style="cursor:pointer;">
+					<input type="checkbox" id="cf-enabled" style="vertical-align:middle;margin-right:6px;">
+					<span>开机自动应用下方频率策略（关闭则恢复系统默认动态调频）</span>
+				</label>
+			</div>
+		</div>
+
+		<div class="cf-row">
+			<div class="cf-label">CPU 调度器 (Governor)</div>
+			<div class="cf-ctrl">
+				<select id="cf-gov" onchange="onGovChange()"></select>
+			</div>
+		</div>
+
+		<div class="cf-row">
+			<div class="cf-label">最低频率 (Min Freq)</div>
+			<div class="cf-ctrl">
+				<select id="cf-min"></select>
+			</div>
+		</div>
+
+		<div class="cf-row">
+			<div class="cf-label">最高频率 (Max Freq)</div>
+			<div class="cf-ctrl">
+				<select id="cf-max"></select>
+			</div>
+		</div>
+
+		<div class="cf-actions">
+			<button type="button" id="cf-save-btn" class="cbi-button cbi-button-save" onclick="saveConfig()">保存并立即应用</button>
+		</div>
+	</div>
+
+	<div id="cf-msg"></div>
+</div>
+
+<script type="text/javascript">
+(function() {
+	var statusUrl = '<%=url("admin/system/cpufreq_status")%>';
+	var saveUrl   = '<%=url("admin/system/cpufreq_save")%>';
+	var initialized = false;
+	var busy = false;
+	var lastData = null;
+	var msgTimer = null;
+
+	var govNames = {
+		performance:  'performance（性能模式：锁定最高频率，零调频抖动）',
+		ondemand:     'ondemand（按需动态调频：空闲降频、负载升频）',
+		schedutil:    'schedutil（内核调度器联动调频：均衡推荐）',
+		conservative: 'conservative（保守动态调频：平缓升降频）',
+		powersave:    'powersave（省电模式：锁定最低频率）',
+		userspace:    'userspace（手动指定频率）'
+	};
+
+	function fmtMhz(khz) {
+		var n = parseInt(khz, 10);
+		if (!n || isNaN(n)) return '-';
+		return Math.round(n / 1000) + ' MHz';
+	}
+
+	function showMsg(text, color) {
+		var el = document.getElementById('cf-msg');
+		el.textContent = text;
+		el.style.color = color || '#333';
+		el.style.display = 'block';
+		if (msgTimer) clearTimeout(msgTimer);
+		if (color === 'green') {
+			msgTimer = setTimeout(function() { el.style.display = 'none'; }, 5000);
+		}
+	}
+
+	function populateSelect(sel, items, selectedVal, labelFn) {
+		sel.innerHTML = '';
+		for (var i = 0; i < items.length; i++) {
+			var opt = document.createElement('option');
+			opt.value = String(items[i]);
+			opt.textContent = labelFn ? labelFn(items[i]) : String(items[i]);
+			if (String(items[i]) === String(selectedVal)) opt.selected = true;
+			sel.appendChild(opt);
+		}
+	}
+
+	function onGovChange() {
+		if (!lastData) return;
+		var gov = document.getElementById('cf-gov').value;
+		var freqs = lastData.avail_freqs || [];
+		if (gov === 'performance' && freqs.length > 0) {
+			var hi = String(freqs[freqs.length - 1]);
+			document.getElementById('cf-max').value = hi;
+		}
+	}
+	window.onGovChange = onGovChange;
+
+	function renderStatus(d) {
+		lastData = d;
+		if (!d || !d.supported) {
+			document.getElementById('cf-cores').innerHTML = '<div class="cf-core">当前设备内核不支持 CPU 调频接口（cpufreq）。</div>';
+			return;
+		}
+
+		if (d.temp_c !== null && d.temp_c !== undefined && d.temp_c !== '') {
+			document.getElementById('cf-temp').textContent = d.temp_c + ' °C';
+			document.getElementById('cf-temp-wrap').style.display = 'inline';
+		}
+
+		var html = '';
+		var cores = d.cores || [];
+		for (var i = 0; i < cores.length; i++) {
+			var c = cores[i];
+			var isPerf = (c.gov === 'performance');
+			html += '<div class="cf-core">'
+				+ '<div class="cf-core-title">CPU ' + c.id + ' &nbsp;<span class="cf-badge ' + (isPerf ? 'cf-badge-perf' : 'cf-badge-dyn') + '">' + (c.gov || '-') + '</span></div>'
+				+ '<div class="cf-core-freq">' + fmtMhz(c.cur) + '</div>'
+				+ '<div class="cf-core-meta">范围：' + fmtMhz(c.min) + ' ~ ' + fmtMhz(c.max) + '</div>'
+				+ '</div>';
+		}
+		document.getElementById('cf-cores').innerHTML = html;
+
+		var fList = (d.avail_freqs || []).map(fmtMhz).join(' / ');
+		var gList = (d.avail_govs || []).join(', ');
+		document.getElementById('cf-hw-info').textContent =
+			'硬件频率范围：' + fmtMhz(d.hw_min) + ' ~ ' + fmtMhz(d.hw_max)
+			+ (fList ? ' ｜ 可选频点：' + fList : '')
+			+ (gList ? ' ｜ 可用调度器：' + gList : '');
+
+		if (!initialized) {
+			initialized = true;
+			var cfg = d.config || {};
+			var availGovs = d.avail_govs || [];
+			var availFreqs = d.avail_freqs || [];
+			if (availFreqs.length === 0 && d.hw_min && d.hw_max) {
+				availFreqs = [d.hw_min, d.hw_max];
+			}
+
+			var curGov = (cfg.enabled === '1' && cfg.governor) ? cfg.governor : (cores[0] ? cores[0].gov : availGovs[0]);
+			var curMin = (cfg.enabled === '1' && cfg.min_freq) ? cfg.min_freq : (cores[0] ? cores[0].min : d.hw_min);
+			var curMax = (cfg.enabled === '1' && cfg.max_freq) ? cfg.max_freq : (cores[0] ? cores[0].max : d.hw_max);
+
+			document.getElementById('cf-enabled').checked = (cfg.enabled === '1');
+			populateSelect(document.getElementById('cf-gov'), availGovs, curGov, function(g) {
+				return govNames[g] || g;
+			});
+			populateSelect(document.getElementById('cf-min'), availFreqs, curMin, function(f) {
+				return fmtMhz(f) + ' (' + f + ' kHz)';
+			});
+			populateSelect(document.getElementById('cf-max'), availFreqs, curMax, function(f) {
+				return fmtMhz(f) + ' (' + f + ' kHz)';
+			});
+		}
+	}
+
+	function fetchStatus() {
+		var xhr = new XMLHttpRequest();
+		xhr.open('GET', statusUrl + '?_=' + new Date().getTime(), true);
+		xhr.onreadystatechange = function() {
+			if (xhr.readyState === 4 && xhr.status === 200) {
+				try {
+					renderStatus(JSON.parse(xhr.responseText));
+				} catch (e) {}
+			}
+		};
+		xhr.send(null);
+	}
+
+	function postSave(enabled, gov, minf, maxf) {
+		if (busy) return;
+		busy = true;
+		var btn = document.getElementById('cf-save-btn');
+		btn.disabled = true;
+		showMsg('正在应用 CPU 频率策略...', '#2b7de9');
+
+		var body = 'enabled=' + encodeURIComponent(enabled ? '1' : '0')
+			+ '&governor=' + encodeURIComponent(gov || '')
+			+ '&min_freq=' + encodeURIComponent(minf || '')
+			+ '&max_freq=' + encodeURIComponent(maxf || '');
+
+		var xhr = new XMLHttpRequest();
+		xhr.open('POST', saveUrl, true);
+		xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+		xhr.onreadystatechange = function() {
+			if (xhr.readyState === 4) {
+				busy = false;
+				btn.disabled = false;
+				if (xhr.status === 200) {
+					try {
+						var res = JSON.parse(xhr.responseText);
+						if (res.ok) {
+							showMsg(res.msg || '配置已保存并立即生效', 'green');
+							initialized = false;
+							fetchStatus();
+						} else {
+							showMsg(res.error || '保存失败', 'red');
+						}
+					} catch (e) {
+						showMsg('响应解析失败', 'red');
+					}
+				} else {
+					showMsg('请求失败 (HTTP ' + xhr.status + ')', 'red');
+				}
+			}
+		};
+		xhr.send(body);
+	}
+
+	window.saveConfig = function() {
+		var en = document.getElementById('cf-enabled').checked;
+		var gov = document.getElementById('cf-gov').value;
+		var minf = document.getElementById('cf-min').value;
+		var maxf = document.getElementById('cf-max').value;
+		if (parseInt(minf, 10) > parseInt(maxf, 10)) {
+			var t = minf; minf = maxf; maxf = t;
+		}
+		postSave(en, gov, minf, maxf);
+	};
+
+	window.applyPreset = function(mode) {
+		if (!lastData || !lastData.supported) return;
+		var freqs = lastData.avail_freqs || [];
+		var govs = lastData.avail_govs || [];
+		var lo = freqs.length ? String(freqs[0]) : String(lastData.hw_min || '');
+		var hi = freqs.length ? String(freqs[freqs.length - 1]) : String(lastData.hw_max || '');
+
+		if (mode === 'perf') {
+			var g = govs.indexOf('performance') >= 0 ? 'performance' : (govs[0] || '');
+			postSave(true, g, hi, hi);
+		} else if (mode === 'mid') {
+			var g2 = govs.indexOf('schedutil') >= 0 ? 'schedutil' : (govs.indexOf('ondemand') >= 0 ? 'ondemand' : (govs[0] || ''));
+			var midIdx = freqs.length >= 2 ? (freqs.length - 2) : 0;
+			var mid = freqs.length ? String(freqs[midIdx]) : lo;
+			postSave(true, g2, mid, hi);
+		} else {
+			var g3 = govs.indexOf('schedutil') >= 0 ? 'schedutil' : (govs.indexOf('ondemand') >= 0 ? 'ondemand' : (govs[0] || ''));
+			postSave(false, g3, lo, hi);
+		}
+	};
+
+	fetchStatus();
+	setInterval(function() {
+		if (!busy) fetchStatus();
+	}, 3000);
+})();
+</script>
+
+<%+footer%>

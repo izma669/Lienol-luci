@@ -30,4 +30,5 @@ rm -f /usr/lib/lua/luci/view/admin_status/index_x86.htm
 rm -f /usr/lib/lua/luci/view/admin_status/index_arm.htm
 [ -x /etc/init.d/netbuf_irq ] && /etc/init.d/netbuf_irq enable
 /etc/init.d/autoupgrade enable 2>/dev/null
+[ -x /etc/init.d/cpufreq ] && /etc/init.d/cpufreq enable 2>/dev/null
 exit 0

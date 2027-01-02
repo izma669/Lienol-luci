@@ -1,0 +1,100 @@
+#!/bin/sh /etc/rc.common
+
+START=15
+STOP=90
+
+CONFIG=cpufreq
+SECTION=main
+
+apply_policy() {
+	local dir="$1"
+	local gov="$2"
+	local minf="$3"
+	local maxf="$4"
+	local hw_min hw_max
+
+	[ -d "$dir" ] || return 0
+	hw_min="$(cat "$dir/cpuinfo_min_freq" 2>/dev/null)"
+	hw_max="$(cat "$dir/cpuinfo_max_freq" 2>/dev/null)"
+
+	# Normalize empty bounds to hardware limits
+	[ -z "$minf" ] && minf="$hw_min"
+	[ -z "$maxf" ] && maxf="$hw_max"
+
+	# Clamp to hardware limits
+	if [ -n "$hw_min" ] && [ -n "$minf" ] && [ "$minf" -lt "$hw_min" ] 2>/dev/null; then
+		minf="$hw_min"
+	fi
+	if [ -n "$hw_max" ] && [ -n "$maxf" ] && [ "$maxf" -gt "$hw_max" ] 2>/dev/null; then
+		maxf="$hw_max"
+	fi
+	if [ -n "$minf" ] && [ -n "$maxf" ] && [ "$minf" -gt "$maxf" ] 2>/dev/null; then
+		local tmp="$minf"
+		minf="$maxf"
+		maxf="$tmp"
+	fi
+
+	# Apply governor first if valid
+	if [ -n "$gov" ] && [ -w "$dir/scaling_governor" ]; then
+		if grep -qw "$gov" "$dir/scaling_available_governors" 2>/dev/null; then
+			echo "$gov" > "$dir/scaling_governor" 2>/dev/null
+		fi
+	fi
+
+	# Widen max before lowering/raising min to avoid EINVAL when new min > old max
+	if [ -n "$hw_max" ] && [ -w "$dir/scaling_max_freq" ]; then
+		echo "$hw_max" > "$dir/scaling_max_freq" 2>/dev/null
+	fi
+	if [ -n "$minf" ] && [ -w "$dir/scaling_min_freq" ]; then
+		echo "$minf" > "$dir/scaling_min_freq" 2>/dev/null
+	fi
+	if [ -n "$maxf" ] && [ -w "$dir/scaling_max_freq" ]; then
+		echo "$maxf" > "$dir/scaling_max_freq" 2>/dev/null
+	fi
+}
+
+start() {
+	[ -d /sys/devices/system/cpu/cpu0/cpufreq ] || return 0
+
+	local enabled gov minf maxf
+	enabled="$(uci -q get ${CONFIG}.${SECTION}.enabled)"
+	[ "$enabled" = "1" ] || return 0
+
+	gov="$(uci -q get ${CONFIG}.${SECTION}.governor)"
+	minf="$(uci -q get ${CONFIG}.${SECTION}.min_freq)"
+	maxf="$(uci -q get ${CONFIG}.${SECTION}.max_freq)"
+
+	for d in /sys/devices/system/cpu/cpu[0-9]*/cpufreq; do
+		[ -d "$d" ] && apply_policy "$d" "$gov" "$minf" "$maxf"
+	done
+	logger -t cpufreq "applied governor=${gov:-keep} min=${minf:-hw} max=${maxf:-hw}"
+}
+
+restore_default() {
+	[ -d /sys/devices/system/cpu/cpu0/cpufreq ] || return 0
+	for d in /sys/devices/system/cpu/cpu[0-9]*/cpufreq; do
+		[ -d "$d" ] || continue
+		local def_gov=""
+		for g in schedutil ondemand conservative powersave; do
+			if grep -qw "$g" "$d/scaling_available_governors" 2>/dev/null; then
+				def_gov="$g"
+				break
+			fi
+		done
+		apply_policy "$d" "$def_gov" "" ""
+	done
+}
+
+stop() {
+	return 0
+}
+
+restart() {
+	local enabled
+	enabled="$(uci -q get ${CONFIG}.${SECTION}.enabled)"
+	if [ "$enabled" = "1" ]; then
+		start
+	else
+		restore_default
+	fi
+}

@@ -1,0 +1,5 @@
+config cpufreq 'main'
+	option enabled '0'
+	option governor 'performance'
+	option min_freq ''
+	option max_freq ''
